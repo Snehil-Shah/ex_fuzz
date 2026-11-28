@@ -14,8 +14,8 @@ defmodule ExFuzz.ScopeTest do
   end
 
   test "modules_called_by/2 resolves aliases, imports and captures" do
+    alias SampleDep.ClauseChain, as: P
     alias SampleDep.Halter
-    alias SampleDep.Planted, as: P
     import SampleDep.Classifier, only: [classify: 1]
 
     block =
@@ -28,6 +28,6 @@ defmodule ExFuzz.ScopeTest do
       end
 
     called = Scope.modules_called_by(block, __ENV__)
-    assert called == [SampleDep.Classifier, SampleDep.Halter, SampleDep.Planted]
+    assert called == [SampleDep.Classifier, SampleDep.ClauseChain, SampleDep.Halter]
   end
 end

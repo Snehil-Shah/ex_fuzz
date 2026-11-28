@@ -1,4 +1,4 @@
-defmodule SampleDep.Planted do
+defmodule SampleDep.ClauseChain do
   @moduledoc false
 
   # Raises only on inputs starting with "FUZZ".

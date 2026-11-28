@@ -37,12 +37,12 @@ defmodule ExFuzz.WorkerTest do
       )
 
   test "fuzzes the target, then pushes the solution and :done, in order" do
-    restore_on_exit(SampleDep.Planted)
+    restore_on_exit(SampleDep.ClauseChain)
     settings = settings(max_time: 5_000)
 
     assert {:solution,
             %{input: "FUZZ" <> _ = input, outcome: {:crash, :error, %RuntimeError{}, _}}, path} =
-             run(settings, &SampleDep.Planted.check/1, [SampleDep.Planted])
+             run(settings, &SampleDep.ClauseChain.check/1, [SampleDep.ClauseChain])
 
     assert {path, input} in Corpus.load(SomeTest, :"fuzz something"), "saved to the corpus"
 

@@ -3,7 +3,7 @@ defmodule ExFuzz.Fixtures.FuzzTest do
   use ExFuzz
 
   fuzz "finds the planted bug", data <- binary(), seeds: ["AAAA"] do
-    SampleDep.Planted.check(data)
+    SampleDep.ClauseChain.check(data)
   end
 
   fuzz "never crashes", data <- binary(), seeds: ["AAAA"] do
@@ -30,6 +30,10 @@ defmodule ExFuzz.Fixtures.FuzzTest do
 
   fuzz "is killed by a signal", data <- binary(), seeds: ["AAAA"] do
     SampleDep.Halter.kill(data)
+  end
+
+  fuzz "fills the atom table", data <- binary(), seeds: ["AAAA"] do
+    SampleDep.Atoms.leak(data)
   end
 
   describe "in a describe" do

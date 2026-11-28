@@ -36,7 +36,7 @@ defmodule ExFuzz.CoordinatorTest do
   defp await(task), do: Task.await(task, 30_000)
 
   test "fuzzes the fuzz target, which fails in ExUnit with the input" do
-    original = SampleDep.Planted.module_info(:md5)
+    original = SampleDep.ClauseChain.module_info(:md5)
 
     {input, output} =
       with_node_io(fn ->
@@ -64,7 +64,8 @@ defmodule ExFuzz.CoordinatorTest do
     assert output =~
              "rerun: mix test #{@fixture}:#{line(~s(fuzz "finds the planted bug"))}\n"
 
-    assert SampleDep.Planted.module_info(:md5) == original, "instrumented only in the worker node"
+    assert SampleDep.ClauseChain.module_info(:md5) == original,
+           "instrumented only in the worker node"
   end
 
   test "saves inputs that reach new coverage to the cache" do
