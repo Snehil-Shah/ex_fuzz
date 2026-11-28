@@ -5,7 +5,9 @@ alias ExFuzz.{Engine, Instrument}
 
 modules = Application.spec(:jason, :modules)
 {:ok, %{binaries: binaries, probes: probes}} = Instrument.instrument(modules)
-{:ok, _engine} = Engine.new(%{map_len: probes, max_input_len: 4_096, rng_seed: 1, seeds: []})
+
+{:ok, _engine} =
+  Engine.new(%{map_len: probes, max_input_len: 4_096, rng_seed: 1, seeds: [], tokens: []})
 
 input =
   Jason.encode!(for i <- 1..100, do: %{"id" => i, "name" => "item #{i}", "tags" => ["a", "b"]})

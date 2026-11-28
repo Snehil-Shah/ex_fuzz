@@ -5,7 +5,7 @@ defmodule ExFuzz.TestHelpers do
 
   alias ExFuzz.{Config, Engine}
 
-  @engine_defaults %{map_len: 1, max_input_len: 64, rng_seed: 1, seeds: ["AAAA"]}
+  @engine_defaults %{map_len: 1, max_input_len: 64, rng_seed: 1, seeds: ["AAAA"], tokens: []}
 
   @doc "An engine with a fresh coverage map. `overrides` replace `#{inspect(@engine_defaults)}`."
   def engine(overrides \\ []) do

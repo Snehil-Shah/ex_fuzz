@@ -40,6 +40,7 @@ fn config() -> Config {
         max_input_len: 4096,
         rng_seed: Some(42),
         seeds: vec![b"AAAA".to_vec()],
+        tokens: Vec::new(),
     }
 }
 
@@ -62,6 +63,27 @@ fn does_not_find_bug_without_coverage() {
         fuzz(&mut engine, 200_000, |input| planted_bug(input, false)),
         None
     );
+}
+
+#[test]
+fn finds_bug_behind_a_token() {
+    // No probes, so only the token can lead there.
+    const TOKEN: &[u8] = b"ExFuzzToken";
+    let _lock = lock_map();
+    let mut engine = Engine::new(Config {
+        tokens: vec![TOKEN.to_vec()],
+        ..config()
+    })
+    .unwrap();
+    let found = fuzz(&mut engine, 200_000, |input| {
+        if input.windows(TOKEN.len()).any(|window| window == TOKEN) {
+            Outcome::Crash
+        } else {
+            Outcome::Ok
+        }
+    });
+    let found = found.expect("token never reached");
+    assert!(found.windows(TOKEN.len()).any(|window| window == TOKEN));
 }
 
 #[test]

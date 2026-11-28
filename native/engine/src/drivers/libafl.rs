@@ -11,7 +11,7 @@ use std::{
 };
 
 use libafl::{
-    StdFuzzer,
+    HasMetadata, StdFuzzer,
     corpus::{Corpus, InMemoryCorpus},
     events::NopEventManager,
     executors::ExitKind,
@@ -19,13 +19,17 @@ use libafl::{
     feedbacks::{CrashFeedback, MaxMapFeedback, TimeoutFeedback},
     fuzzer::{ExecuteInputResult, ExecutionProcessor},
     inputs::{BytesInput, HasTargetBytes},
-    mutators::{HavocScheduledMutator, havoc_mutations},
+    mutators::{HavocScheduledMutator, Tokens, havoc_mutations, tokens_mutations},
     observers::{HitcountsMapObserver, ObserversTuple, StdMapObserver},
     schedulers::QueueScheduler,
     stages::push::{PushStage, StdMutationalPushStage},
     state::{HasCorpus, HasExecutions, HasMaxSize, HasSolutions, StdState},
 };
-use libafl_bolts::{ToSlice, current_nanos, rands::StdRand, tuples::tuple_list};
+use libafl_bolts::{
+    ToSlice, current_nanos,
+    rands::StdRand,
+    tuples::{Merge, tuple_list},
+};
 
 use crate::fuzzer::{Config, Driver, Error, Outcome, Stats, Verdict};
 
@@ -237,6 +241,9 @@ pub(crate) fn build(
         &mut objective,
     )?;
     state.set_max_size(config.max_input_len);
+    if !config.tokens.is_empty() {
+        state.add_metadata(Tokens::from(config.tokens));
+    }
 
     let seeds: VecDeque<BytesInput> = if config.seeds.is_empty() {
         VecDeque::from([BytesInput::new(Vec::new())])
@@ -246,7 +253,7 @@ pub(crate) fn build(
 
     let fuzzer = StdFuzzer::new(QueueScheduler::new(), feedback, objective);
     let stage = StdMutationalPushStage::new(
-        HavocScheduledMutator::new(havoc_mutations()),
+        HavocScheduledMutator::new(havoc_mutations().merge(tokens_mutations())),
         // Only used by the `Iterator` path, which we don't use.
         Rc::new(RefCell::new(None)),
         Rc::new(Cell::new(None)),
@@ -277,6 +284,7 @@ mod tests {
             max_input_len: 4096,
             rng_seed: Some(42),
             seeds: vec![b"AAAA".to_vec()],
+            tokens: Vec::new(),
         }
     }
 

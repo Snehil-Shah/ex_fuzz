@@ -23,6 +23,7 @@ struct EngineOpts<'a> {
     max_input_len: usize,
     rng_seed: Option<u64>,
     seeds: Vec<Binary<'a>>,
+    tokens: Vec<Binary<'a>>,
 }
 
 /// Engine stats, encoded as an Elixir map.
@@ -57,6 +58,11 @@ fn new(opts: EngineOpts) -> Result<ResourceArc<EngineResource>, String> {
             .seeds
             .iter()
             .map(|seed| seed.as_slice().to_vec())
+            .collect(),
+        tokens: opts
+            .tokens
+            .iter()
+            .map(|token| token.as_slice().to_vec())
             .collect(),
     };
     let engine = Engine::new(config).map_err(|e| e.to_string())?;

@@ -44,12 +44,14 @@ defmodule ExFuzz.Engine do
     * `:max_input_len` - the upper bound on generated input length, in bytes. At least 1.
     * `:rng_seed` - seeds the random number generator, for reproducible runs. `nil` seeds from the clock.
     * `:seeds` - the initial corpus. If empty, the engine starts from a single empty input.
+    * `:tokens` - a dictionary of byte strings that mutations insert into inputs.
   """
   @type opts :: %{
           map_len: pos_integer(),
           max_input_len: pos_integer(),
           rng_seed: non_neg_integer() | nil,
-          seeds: [binary()]
+          seeds: [binary()],
+          tokens: [binary()]
         }
 
   @typedoc """

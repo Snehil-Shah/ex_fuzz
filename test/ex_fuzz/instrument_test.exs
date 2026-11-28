@@ -85,6 +85,32 @@ defmodule ExFuzz.InstrumentTest do
     assert Enum.all?(hits(total), &(&1 >= classifier)), "Shadow's probes come after Classifier's"
   end
 
+  test "collects the literal tokens" do
+    assert {:ok, %{tokens: tokens}} = Instrument.instrument([SampleDep.Literals])
+
+    assert tokens == [
+             "MAGIC",
+             <<0xCAFEBABE::32>>,
+             <<0xDEADBEEF::32-little>>,
+             "END",
+             "GET ",
+             "exact",
+             "a literal longer than thirty-two",
+             <<0x12345678::32>>,
+             <<0x12345678::32-little>>,
+             "BODY",
+             "PREFIX",
+             <<70_000::32>>,
+             <<70_000::32-little>>,
+             <<70_001::32>>,
+             <<70_001::32-little>>,
+             "type",
+             "kind",
+             "outer",
+             "CASE"
+           ]
+  end
+
   test "stack traces still point at the original source lines" do
     original = crash_line()
     instrument!([SampleDep.Crasher])

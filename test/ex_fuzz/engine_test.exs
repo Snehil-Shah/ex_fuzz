@@ -40,7 +40,10 @@ defmodule ExFuzz.EngineTest do
   end
 
   defp opts(overrides \\ %{}) do
-    Map.merge(%{map_len: 8, max_input_len: 4096, rng_seed: 42, seeds: ["AAAA"]}, overrides)
+    Map.merge(
+      %{map_len: 8, max_input_len: 4096, rng_seed: 42, seeds: ["AAAA"], tokens: []},
+      overrides
+    )
   end
 
   # The caller-owned fuzz loop. Returns the input that triggered the

@@ -19,6 +19,8 @@ pub struct Config {
     pub rng_seed: Option<u64>,
     /// Initial corpus. If empty, the engine starts from a single empty input.
     pub seeds: Vec<Vec<u8>>,
+    /// Dictionary of byte strings that mutations insert into inputs.
+    pub tokens: Vec<Vec<u8>>,
 }
 
 /// How the target finished running an input.
@@ -163,6 +165,7 @@ mod tests {
             max_input_len,
             rng_seed: None,
             seeds: Vec::new(),
+            tokens: Vec::new(),
         }
     }
 

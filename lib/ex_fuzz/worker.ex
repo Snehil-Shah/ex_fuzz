@@ -105,8 +105,10 @@ defmodule ExFuzz.Worker do
 
   defp fuzz(settings, context, seeds, additional_modules, timeout, target, forwarder) do
     with {:ok, modules} <- scope(additional_modules),
-         {:ok, %{binaries: binaries, probes: probes}} <- Instrument.instrument(modules),
-         {:ok, engine} <- Engine.new(engine_opts(settings, probes, seeds(seeds, context))),
+         {:ok, %{binaries: binaries, probes: probes, tokens: tokens}} <-
+           Instrument.instrument(modules),
+         {:ok, engine} <-
+           Engine.new(engine_opts(settings, probes, seeds(seeds, context), tokens)),
          :ok <- Instrument.load(binaries) do
       writer = cache_writer(context)
 
@@ -161,12 +163,13 @@ defmodule ExFuzz.Worker do
     end
   end
 
-  defp engine_opts(settings, probes, seeds) do
+  defp engine_opts(settings, probes, seeds, tokens) do
     %{
       map_len: probes,
       max_input_len: Keyword.get(settings, :max_input_len, @default_max_input_len),
       rng_seed: Keyword.get(settings, :rng_seed),
-      seeds: seeds
+      seeds: seeds,
+      tokens: tokens
     }
   end
 
