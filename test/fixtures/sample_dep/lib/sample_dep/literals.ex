@@ -3,7 +3,7 @@ defmodule SampleDep.Literals do
 
   # Literals that clause coverage can't guide a fuzzer to.
 
-  def check(<<"MAGIC", _::binary>>), do: raise("magic")
+  def check(<<"MAGIC", _::binary>>), do: :magic
   def check(<<?B, ?X, _::binary>>), do: :short
   def check(<<0xCAFEBABE::32, _::binary>>), do: :integer
   def check(<<0xDEADBEEF::32-little, _, "END">>), do: :little

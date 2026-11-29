@@ -3,7 +3,7 @@
 
 alias ExFuzz.{Engine, Instrument, Runner}
 
-{:ok, %{binaries: binaries, probes: probes, tokens: tokens}} =
+{:ok, %{binaries: binaries, probes: probes, tokens: tokens, cmp_sites: cmp_sites}} =
   Instrument.instrument(Application.spec(:jason, :modules))
 
 :ok = Instrument.load(binaries)
@@ -18,7 +18,8 @@ Benchee.run(%{
         max_input_len: 4_096,
         rng_seed: 1,
         seeds: ["{}", "[1]"],
-        tokens: tokens
+        tokens: tokens,
+        cmp_sites: cmp_sites
       })
 
     {:done, _stats} =

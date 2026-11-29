@@ -36,7 +36,7 @@ defmodule ExFuzz.FuzzSampleDepTest do
   end
 
   test "finds a bug behind a literal in a binary pattern" do
-    assert %{input: "MAGIC" <> _} = find(&SampleDep.Literals.check/1, SampleDep.Literals)
+    assert %{input: "MAGIC" <> _} = find(&SampleDep.Magic.check/1, SampleDep.Magic)
   end
 
   test "finds a bug past a nesting depth" do
@@ -49,6 +49,13 @@ defmodule ExFuzz.FuzzSampleDepTest do
   test "finds a crash in another process" do
     assert %{input: "CALL" <> _, outcome: {:crash, :exit, _, _}} =
              find(&SampleDep.Server.check/1, SampleDep.Server)
+  end
+
+  test "finds a bug behind a checksum" do
+    assert %{input: <<sum::32-little, data::binary>>} =
+             find(&SampleDep.Checksum.check/1, SampleDep.Checksum)
+
+    assert sum == :erlang.phash2(data, 2 ** 32)
   end
 
   test "finds an infinite loop" do

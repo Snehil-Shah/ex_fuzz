@@ -1,5 +1,6 @@
 //! A coverage-guided fuzzing engine, exposed as a NIF.
 
+mod cmplog;
 mod coverage;
 mod drivers;
 mod fuzzer;

@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use crate::coverage;
+use crate::{cmplog, coverage};
 
 /// Engine configuration.
 #[derive(Debug, Clone)]
@@ -21,6 +21,8 @@ pub struct Config {
     pub seeds: Vec<Vec<u8>>,
     /// Dictionary of byte strings that mutations insert into inputs.
     pub tokens: Vec<Vec<u8>>,
+    /// Number of comparison sites.
+    pub cmp_sites: usize,
 }
 
 /// How the target finished running an input.
@@ -106,6 +108,7 @@ impl Engine {
             ));
         }
         let counters = coverage::init(config.map_len);
+        cmplog::init(config.cmp_sites);
         Ok(Self {
             // TODO: drivers will eventually be configurable via experimental flags.
             inner: crate::drivers::libafl::build(config, counters)?,
@@ -166,6 +169,7 @@ mod tests {
             rng_seed: None,
             seeds: Vec::new(),
             tokens: Vec::new(),
+            cmp_sites: 0,
         }
     }
 

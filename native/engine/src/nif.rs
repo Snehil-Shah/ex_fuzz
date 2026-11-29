@@ -2,9 +2,10 @@
 
 use std::sync::{Mutex, MutexGuard};
 
+use crate::cmplog::{self, Operands};
 use crate::coverage;
 use crate::fuzzer::{Config, Engine, Outcome, Verdict};
-use rustler::{Atom, Binary, Env, NewBinary, NifMap, NifResult, ResourceArc};
+use rustler::{Atom, Binary, Env, NewBinary, NifMap, NifResult, ResourceArc, Term};
 
 mod atoms {
     rustler::atoms! { ok, crash, timeout, none, corpus, solution }
@@ -24,6 +25,7 @@ struct EngineOpts<'a> {
     rng_seed: Option<u64>,
     seeds: Vec<Binary<'a>>,
     tokens: Vec<Binary<'a>>,
+    cmp_sites: usize,
 }
 
 /// Engine stats, encoded as an Elixir map.
@@ -39,6 +41,37 @@ struct EngineStats {
 fn hit(id: usize) -> Atom {
     coverage::hit(id);
     atoms::ok()
+}
+
+/// [`cmplog::log`], returning `:ok`. Instrumented code calls this at each comparison.
+#[rustler::nif]
+fn cmp(site: usize, left: Term, right: Term, left_is_const: bool) -> Atom {
+    if !cmplog::enabled() {
+        return atoms::ok();
+    }
+    if let (Ok(left), Ok(right)) = (left.decode::<Binary>(), right.decode::<Binary>()) {
+        cmplog::log(
+            site,
+            Operands::Bytes(left.as_slice().to_vec(), right.as_slice().to_vec()),
+        );
+    } else if let (Some(left), Some(right)) = (integer(left), integer(right)) {
+        cmplog::log(
+            site,
+            Operands::Integers {
+                left,
+                right,
+                left_is_const,
+            },
+        );
+    }
+    atoms::ok()
+}
+
+/// An integer's 64 bits.
+fn integer(term: Term) -> Option<u64> {
+    term.decode::<u64>()
+        .ok()
+        .or_else(|| term.decode::<i64>().ok().map(|n| n as u64))
 }
 
 /// [`coverage::get`], as an integer.
@@ -64,6 +97,7 @@ fn new(opts: EngineOpts) -> Result<ResourceArc<EngineResource>, String> {
             .iter()
             .map(|token| token.as_slice().to_vec())
             .collect(),
+        cmp_sites: opts.cmp_sites,
     };
     let engine = Engine::new(config).map_err(|e| e.to_string())?;
     Ok(ResourceArc::new(EngineResource(Mutex::new(engine))))

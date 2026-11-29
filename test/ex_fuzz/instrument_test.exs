@@ -117,6 +117,22 @@ defmodule ExFuzz.InstrumentTest do
     assert crash_line() == original
   end
 
+  test "gives each comparison in a body its own site" do
+    assert {:ok, %{cmp_sites: 8}} = Instrument.instrument([SampleDep.Comparisons])
+    instrument!([SampleDep.Comparisons])
+
+    assert SampleDep.Comparisons.equal(1, 1.0)
+    refute SampleDep.Comparisons.strict(1, 1.0)
+    assert SampleDep.Comparisons.different(:a, :b)
+    assert SampleDep.Comparisons.ordered(1, 2) == {true, false}
+    assert SampleDep.Comparisons.literal("literal")
+    assert SampleDep.Comparisons.filter([0, 1, 2, 3]) == [2, 3]
+    refute SampleDep.Comparisons.constants()
+
+    refute SampleDep.Comparisons.in_order(self())
+    assert {:messages, [:left, :right]} = Process.info(self(), :messages)
+  end
+
   test "leaves __info__/1 unprobed" do
     probes = instrument!([SampleDep.Classifier])
     SampleDep.Classifier.__info__(:functions)

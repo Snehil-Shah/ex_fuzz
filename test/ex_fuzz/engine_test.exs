@@ -39,9 +39,32 @@ defmodule ExFuzz.EngineTest do
     defp s3(_), do: :ok
   end
 
+  # Crashes only behind comparisons it logs with `Engine.cmp/4`.
+  defmodule Compared do
+    alias ExFuzz.Engine
+
+    def bytes(input) do
+      prefix = binary_part(input, 0, min(byte_size(input), 7))
+      Engine.cmp(0, "CMPLOG!", prefix, true)
+      if prefix == "CMPLOG!", do: raise("bytes")
+    end
+
+    def integer(<<n::32, _::binary>>) do
+      Engine.cmp(0, 0xCAFEBABE, n, true)
+      if n == 0xCAFEBABE, do: raise("integer")
+    end
+
+    def integer(_), do: :ok
+
+    def other_terms(_input) do
+      Engine.cmp(0, :atom, %{}, false)
+      Engine.cmp(0, -1, 70_000, false)
+    end
+  end
+
   defp opts(overrides \\ %{}) do
     Map.merge(
-      %{map_len: 8, max_input_len: 4096, rng_seed: 42, seeds: ["AAAA"], tokens: []},
+      %{map_len: 8, max_input_len: 4096, rng_seed: 42, seeds: ["AAAA"], tokens: [], cmp_sites: 0},
       overrides
     )
   end
@@ -85,6 +108,21 @@ defmodule ExFuzz.EngineTest do
     assert %{solutions: 1, executions: executions, corpus: corpus} = Engine.stats(engine)
     assert executions > 0
     assert corpus > 1
+  end
+
+  test "solves a logged comparison of binaries" do
+    {:ok, engine} = Engine.new(opts(%{seeds: ["AAAAAAAA"], cmp_sites: 1}))
+    assert "CMPLOG!" <> _ = fuzz(engine, &Compared.bytes/1, 200_000)
+  end
+
+  test "solves a logged comparison of integers" do
+    {:ok, engine} = Engine.new(opts(%{seeds: ["ABCDEFGH"], cmp_sites: 1}))
+    assert <<0xCAFEBABE::32, _::binary>> = fuzz(engine, &Compared.integer/1, 200_000)
+  end
+
+  test "logs any terms without failing" do
+    {:ok, engine} = Engine.new(opts(%{cmp_sites: 1}))
+    assert fuzz(engine, &Compared.other_terms/1, 1_000) == nil
   end
 
   # Runs the engine's only seed, so the next input is a mutation.

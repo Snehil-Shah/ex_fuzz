@@ -1,7 +1,8 @@
 //! The LibAFL driver.
 //!
 //! LibAFL is driven through its public `PushStage` trait (`init` / `pre_exec` / `post_exec` / `deinit`),
-//! the same way LibAFL's own `PushStageAdapter` drives it, except that the caller runs each input.
+//! the same way LibAFL's own `PushStageAdapter` drives it, except that the caller runs each input,
+//! and each round runs fuzzbench's stages on one corpus entry: tracing, I2S, then havoc.
 
 use std::{
     cell::{Cell, RefCell},
@@ -12,18 +13,21 @@ use std::{
 
 use libafl::{
     HasMetadata, StdFuzzer,
-    corpus::{Corpus, InMemoryCorpus},
+    corpus::{Corpus, CorpusId, InMemoryCorpus},
     events::NopEventManager,
     executors::ExitKind,
     feedback_or_fast,
     feedbacks::{CrashFeedback, MaxMapFeedback, TimeoutFeedback},
-    fuzzer::{ExecuteInputResult, ExecutionProcessor},
+    fuzzer::{ExecuteInputResult, ExecutionProcessor, HasScheduler},
     inputs::{BytesInput, HasTargetBytes},
-    mutators::{HavocScheduledMutator, Tokens, havoc_mutations, tokens_mutations},
-    observers::{HitcountsMapObserver, ObserversTuple, StdMapObserver},
-    schedulers::QueueScheduler,
+    mutators::{HavocScheduledMutator, I2SRandReplace, Tokens, havoc_mutations, tokens_mutations},
+    observers::{
+        CmpMap, CmpValues, CmpValuesMetadata, CmplogBytes, HitcountsMapObserver, ObserversTuple,
+        StdMapObserver,
+    },
+    schedulers::{QueueScheduler, Scheduler},
     stages::push::{PushStage, StdMutationalPushStage},
-    state::{HasCorpus, HasExecutions, HasMaxSize, HasSolutions, StdState},
+    state::{HasCorpus, HasExecutions, HasMaxSize, HasRand, HasSolutions, StdState},
 };
 use libafl_bolts::{
     ToSlice, current_nanos,
@@ -31,6 +35,7 @@ use libafl_bolts::{
     tuples::{Merge, tuple_list},
 };
 
+use crate::cmplog::{self, Operands};
 use crate::fuzzer::{Config, Driver, Error, Outcome, Stats, Verdict};
 
 impl From<Outcome> for ExitKind {
@@ -49,8 +54,77 @@ impl From<libafl::Error> for Error {
     }
 }
 
-/// The engine's LibAFL parts, plus the state needed to drive a push stage step by step.
-struct LibAflDriver<Z, S, EM, OT, PS> {
+/// A trace run's comparison log, read by LibAFL as a [`CmpMap`].
+#[derive(Debug)]
+struct CmpLog(Vec<cmplog::Site>);
+
+impl CmpMap for CmpLog {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn executions_for(&self, idx: usize) -> usize {
+        self.0[idx].hits
+    }
+
+    fn usable_executions_for(&self, idx: usize) -> usize {
+        self.0[idx].values.len()
+    }
+
+    fn values_of(&self, idx: usize, execution: usize) -> Option<CmpValues> {
+        self.0[idx].values.get(execution).map(cmp_values)
+    }
+
+    fn reset(&mut self) -> Result<(), libafl::Error> {
+        self.0.clear();
+        Ok(())
+    }
+}
+
+/// `operands` as LibAFL's [`CmpValues`].
+fn cmp_values(operands: &Operands) -> CmpValues {
+    match *operands {
+        Operands::Bytes(ref left, ref right) => {
+            CmpValues::Bytes((cmplog_bytes(left), cmplog_bytes(right)))
+        }
+        Operands::Integers {
+            left,
+            right,
+            left_is_const,
+        } => match left.max(right) {
+            n if n <= u8::MAX.into() => CmpValues::U8((left as u8, right as u8, left_is_const)),
+            n if n <= u16::MAX.into() => CmpValues::U16((left as u16, right as u16, left_is_const)),
+            n if n <= u32::MAX.into() => CmpValues::U32((left as u32, right as u32, left_is_const)),
+            _ => CmpValues::U64((left, right, left_is_const)),
+        },
+    }
+}
+
+fn cmplog_bytes(bytes: &[u8]) -> CmplogBytes {
+    let len = bytes.len().min(32);
+    let mut buf = [0; 32];
+    buf[..len].copy_from_slice(&bytes[..len]);
+    CmplogBytes::from_buf_and_len(buf, len as u8)
+}
+
+/// Where the current round is.
+#[derive(Debug, Clone, Copy)]
+enum Round {
+    /// Between rounds.
+    Idle,
+    /// This entry is out for its trace run.
+    Trace(CorpusId),
+    /// The I2S stage is mutating this entry.
+    I2s(CorpusId),
+    /// The havoc stage is mutating the entry.
+    Havoc,
+}
+
+/// The engine's LibAFL parts, plus the state needed to drive the push stages step by step.
+struct LibAflDriver<Z, S, EM, OT, HM, IM>
+where
+    S: HasCorpus<BytesInput>,
+{
     /// Scheduler, feedback and objective.
     /// Maps to [`StdFuzzer`] (built in [`build`]).
     fuzzer: Z,
@@ -63,28 +137,37 @@ struct LibAflDriver<Z, S, EM, OT, PS> {
     /// The coverage map observer.
     /// Maps to a one-element tuple of [`HitcountsMapObserver`] over a [`StdMapObserver`].
     observers: OT,
-    /// The mutational push stage that produces inputs.
-    /// Maps to [`StdMutationalPushStage`].
-    stage: PS,
+    /// The havoc stage.
+    /// Maps to [`StdMutationalPushStage`] with havoc and token mutations.
+    havoc: StdMutationalPushStage<EM, HM, BytesInput, OT, S, Z>,
+    /// The input-to-state stage, replacing logged comparison operands.
+    /// Maps to [`StdMutationalPushStage`] with [`I2SRandReplace`].
+    i2s: StdMutationalPushStage<EM, IM, BytesInput, OT, S, Z>,
+    /// Number of comparison sites.
+    cmp_sites: usize,
     /// Seeds not yet run. `next` hands out the front one, `report` pops it once done.
     seeds: VecDeque<BytesInput>,
     /// Input handed out by the last `next`, awaiting its outcome.
     pending: Option<BytesInput>,
-    /// Whether the push stage is mid-round (between `init` and `deinit`).
-    in_round: bool,
+    /// Where the current round is.
+    round: Round,
 }
 
-// SAFETY: LibAFL's push stage holds `Rc`s, which are `!Send` because clones could be used from
+// SAFETY: LibAFL's push stages hold `Rc`s, which are `!Send` because clones could be used from
 // two threads at once. Every such clone lives inside this one driver (created in `build`, never
 // shared elsewhere) and is reachable only through `&mut self`, so moving the whole driver to another
 // thread moves all clones together and no two threads can touch them concurrently.
-unsafe impl<Z, S, EM, OT, PS> Send for LibAflDriver<Z, S, EM, OT, PS> {}
+unsafe impl<Z, S: HasCorpus<BytesInput>, EM, OT, HM, IM> Send
+    for LibAflDriver<Z, S, EM, OT, HM, IM>
+{
+}
 
-impl<Z, S, EM, OT, PS> Driver for LibAflDriver<Z, S, EM, OT, PS>
+impl<Z, S, EM, OT, HM, IM> Driver for LibAflDriver<Z, S, EM, OT, HM, IM>
 where
-    Z: ExecutionProcessor<EM, BytesInput, OT, S>,
-    PS: PushStage<EM, BytesInput, OT, S, Z>,
-    S: HasCorpus<BytesInput> + HasSolutions<BytesInput> + HasExecutions,
+    Z: ExecutionProcessor<EM, BytesInput, OT, S> + HasScheduler<BytesInput, S>,
+    StdMutationalPushStage<EM, HM, BytesInput, OT, S, Z>: PushStage<EM, BytesInput, OT, S, Z>,
+    StdMutationalPushStage<EM, IM, BytesInput, OT, S, Z>: PushStage<EM, BytesInput, OT, S, Z>,
+    S: HasCorpus<BytesInput> + HasSolutions<BytesInput> + HasExecutions + HasMetadata + HasRand,
     OT: ObserversTuple<BytesInput, S>,
 {
     /// Hand the finished run to LibAFL and work out what it did with the input.
@@ -94,6 +177,16 @@ where
             .take()
             .expect("Engine::report checks the protocol against awaiting_outcome()");
         *self.state.executions_mut() += 1;
+
+        // Log the comparisons for I2S, as `StdCmpObserver::post_exec` does.
+        if let Round::Trace(id) = self.round {
+            self.state
+                .metadata_or_insert_with(CmpValuesMetadata::new)
+                .add_from(self.cmp_sites, &mut CmpLog(cmplog::take()));
+            self.start_i2s(id)?;
+            return Ok(Verdict::None);
+        }
+
         let corpus_before = self.state.corpus().count();
         let solutions_before = self.state.solutions().count();
         let exit_kind = outcome.into();
@@ -106,8 +199,17 @@ where
         let seed = self.seeds.pop_front().is_some();
         if seed {
             self.add_seed(&input, exit_kind)?;
+        } else if let Round::I2s(_) = self.round {
+            self.i2s.post_exec(
+                &mut self.fuzzer,
+                &mut self.state,
+                &mut self.mgr,
+                &mut self.observers,
+                input,
+                exit_kind,
+            )?;
         } else {
-            self.stage.post_exec(
+            self.havoc.post_exec(
                 &mut self.fuzzer,
                 &mut self.state,
                 &mut self.mgr,
@@ -126,7 +228,7 @@ where
         })
     }
 
-    /// Hand out the next seed or mutated input from LibAFL.
+    /// Hand out the next seed, or the next input of the current round.
     fn next(&mut self) -> Result<Vec<u8>, Error> {
         let input = match self.seeds.front() {
             Some(seed) => seed.clone(),
@@ -151,11 +253,12 @@ where
     }
 }
 
-impl<Z, S, EM, OT, PS> LibAflDriver<Z, S, EM, OT, PS>
+impl<Z, S, EM, OT, HM, IM> LibAflDriver<Z, S, EM, OT, HM, IM>
 where
-    Z: ExecutionProcessor<EM, BytesInput, OT, S>,
-    PS: PushStage<EM, BytesInput, OT, S, Z>,
-    S: HasCorpus<BytesInput> + HasSolutions<BytesInput> + HasExecutions,
+    Z: ExecutionProcessor<EM, BytesInput, OT, S> + HasScheduler<BytesInput, S>,
+    StdMutationalPushStage<EM, HM, BytesInput, OT, S, Z>: PushStage<EM, BytesInput, OT, S, Z>,
+    StdMutationalPushStage<EM, IM, BytesInput, OT, S, Z>: PushStage<EM, BytesInput, OT, S, Z>,
+    S: HasCorpus<BytesInput> + HasSolutions<BytesInput> + HasExecutions + HasMetadata + HasRand,
 {
     /// Add a seed to the corpus after its run.
     fn add_seed(&mut self, input: &BytesInput, exit_kind: ExitKind) -> Result<(), Error> {
@@ -180,36 +283,99 @@ where
         Ok(())
     }
 
-    /// Get the next mutated input from the push stage, starting a new round when needed.
+    /// Get the next input of the current round, starting a new round when needed.
     fn next_input(&mut self) -> Result<BytesInput, Error> {
         loop {
-            if !self.in_round {
-                self.stage.init(
+            match self.round {
+                Round::Idle => {
+                    let id = self.fuzzer.scheduler_mut().next(&mut self.state)?;
+                    if self.cmp_sites == 0 {
+                        self.start_havoc(id)?;
+                        continue;
+                    }
+                    cmplog::enable();
+                    self.round = Round::Trace(id);
+                    return Ok(self.state.corpus().cloned_input_for_id(id)?);
+                }
+                Round::Trace(_) => {
+                    unreachable!(
+                        "Engine::next checks the protocol: the trace run is reported first"
+                    )
+                }
+                Round::I2s(id) => {
+                    // With nothing logged, every I2S input would be the entry unchanged.
+                    let logged = self
+                        .state
+                        .metadata::<CmpValuesMetadata>()
+                        .is_ok_and(|meta| !meta.list.is_empty());
+                    let next = if logged {
+                        self.i2s.pre_exec(
+                            &mut self.fuzzer,
+                            &mut self.state,
+                            &mut self.mgr,
+                            &mut self.observers,
+                        )
+                    } else {
+                        None
+                    };
+                    match next {
+                        Some(result) => return Ok(result?),
+                        None => {
+                            self.i2s.deinit(
+                                &mut self.fuzzer,
+                                &mut self.state,
+                                &mut self.mgr,
+                                &mut self.observers,
+                            )?;
+                            self.start_havoc(id)?;
+                        }
+                    }
+                }
+                Round::Havoc => match self.havoc.pre_exec(
                     &mut self.fuzzer,
                     &mut self.state,
                     &mut self.mgr,
                     &mut self.observers,
-                )?;
-                self.in_round = true;
-            }
-            match self.stage.pre_exec(
-                &mut self.fuzzer,
-                &mut self.state,
-                &mut self.mgr,
-                &mut self.observers,
-            ) {
-                Some(result) => return Ok(result?),
-                None => {
-                    self.stage.deinit(
-                        &mut self.fuzzer,
-                        &mut self.state,
-                        &mut self.mgr,
-                        &mut self.observers,
-                    )?;
-                    self.in_round = false;
-                }
+                ) {
+                    Some(result) => return Ok(result?),
+                    None => {
+                        self.havoc.deinit(
+                            &mut self.fuzzer,
+                            &mut self.state,
+                            &mut self.mgr,
+                            &mut self.observers,
+                        )?;
+                        self.round = Round::Idle;
+                    }
+                },
             }
         }
+    }
+
+    /// Start the I2S stage on corpus entry `id`.
+    fn start_i2s(&mut self, id: CorpusId) -> Result<(), Error> {
+        self.i2s.set_current_corpus_id(id);
+        self.i2s.init(
+            &mut self.fuzzer,
+            &mut self.state,
+            &mut self.mgr,
+            &mut self.observers,
+        )?;
+        self.round = Round::I2s(id);
+        Ok(())
+    }
+
+    /// Start the havoc stage on corpus entry `id`.
+    fn start_havoc(&mut self, id: CorpusId) -> Result<(), Error> {
+        self.havoc.set_current_corpus_id(id);
+        self.havoc.init(
+            &mut self.fuzzer,
+            &mut self.state,
+            &mut self.mgr,
+            &mut self.observers,
+        )?;
+        self.round = Round::Havoc;
+        Ok(())
     }
 }
 
@@ -252,9 +418,14 @@ pub(crate) fn build(
     };
 
     let fuzzer = StdFuzzer::new(QueueScheduler::new(), feedback, objective);
-    let stage = StdMutationalPushStage::new(
+    let havoc = StdMutationalPushStage::new(
         HavocScheduledMutator::new(havoc_mutations().merge(tokens_mutations())),
         // Only used by the `Iterator` path, which we don't use.
+        Rc::new(RefCell::new(None)),
+        Rc::new(Cell::new(None)),
+    );
+    let i2s = StdMutationalPushStage::new(
+        HavocScheduledMutator::new(tuple_list!(I2SRandReplace::new())),
         Rc::new(RefCell::new(None)),
         Rc::new(Cell::new(None)),
     );
@@ -263,10 +434,12 @@ pub(crate) fn build(
         state,
         mgr: NopEventManager::new(),
         observers: tuple_list!(observer),
-        stage,
+        havoc,
+        i2s,
+        cmp_sites: config.cmp_sites,
         seeds,
         pending: None,
-        in_round: false,
+        round: Round::Idle,
     }))
 }
 
@@ -285,6 +458,7 @@ mod tests {
             rng_seed: Some(42),
             seeds: vec![b"AAAA".to_vec()],
             tokens: Vec::new(),
+            cmp_sites: 0,
         }
     }
 
@@ -446,5 +620,55 @@ mod tests {
             let (input, _verdict) = run(&mut driver, Outcome::Ok);
             assert!(input.len() <= 16, "input of {} bytes", input.len());
         }
+    }
+
+    #[test]
+    fn a_round_starts_with_a_trace_run_of_its_entry_that_is_not_judged() {
+        let _lock = lock_map();
+        cmplog::init(1);
+        let mut driver = build(
+            Config {
+                cmp_sites: 1,
+                ..config()
+            },
+            coverage::init(8),
+        )
+        .unwrap();
+        run(&mut driver, Outcome::Ok);
+
+        assert_eq!(
+            run(&mut driver, Outcome::Crash),
+            (b"AAAA".to_vec(), Verdict::None),
+            "the entry, unchanged, and a crash isn't a solution"
+        );
+        assert_eq!(driver.stats().solutions, 0);
+        assert_eq!(driver.stats().corpus, 1);
+    }
+
+    fn integers(left: u64, right: u64) -> CmpValues {
+        cmp_values(&Operands::Integers {
+            left,
+            right,
+            left_is_const: true,
+        })
+    }
+
+    #[test]
+    fn compared_integers_are_as_wide_as_the_larger_needs() {
+        assert_eq!(integers(1, 255), CmpValues::U8((1, 255, true)));
+        assert_eq!(integers(1, 256), CmpValues::U16((1, 256, true)));
+        assert_eq!(integers(1, 70_000), CmpValues::U32((1, 70_000, true)));
+        assert_eq!(integers(1, 1 << 40), CmpValues::U64((1, 1 << 40, true)));
+    }
+
+    #[test]
+    fn compared_bytes_are_cut_to_32() {
+        let CmpValues::Bytes((left, right)) =
+            cmp_values(&Operands::Bytes(vec![b'a'; 40], b"short".to_vec()))
+        else {
+            panic!("not converted to bytes");
+        };
+        assert_eq!(left.to_slice(), &[b'a'; 32]);
+        assert_eq!(right.to_slice(), b"short");
     }
 }

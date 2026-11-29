@@ -1,5 +1,6 @@
 //! Integration tests.
 
+use crate::cmplog::{self, Operands};
 use crate::coverage;
 use crate::fuzzer::{Config, Engine, Outcome, Verdict};
 use crate::test::support::lock_map;
@@ -41,6 +42,7 @@ fn config() -> Config {
         rng_seed: Some(42),
         seeds: vec![b"AAAA".to_vec()],
         tokens: Vec::new(),
+        cmp_sites: 0,
     }
 }
 
@@ -84,6 +86,64 @@ fn finds_bug_behind_a_token() {
     });
     let found = found.expect("token never reached");
     assert!(found.windows(TOKEN.len()).any(|window| window == TOKEN));
+}
+
+#[test]
+fn finds_bug_behind_a_logged_comparison() {
+    // No probes or tokens, so only the logged comparison can lead there.
+    const EXPECTED: &[u8] = b"CMPLOG!";
+    let _lock = lock_map();
+    let mut engine = Engine::new(Config {
+        seeds: vec![b"AAAAAAAA".to_vec()],
+        cmp_sites: 1,
+        ..config()
+    })
+    .unwrap();
+    let found = fuzz(&mut engine, 200_000, |input| {
+        let prefix = &input[..input.len().min(EXPECTED.len())];
+        cmplog::log(0, Operands::Bytes(prefix.to_vec(), EXPECTED.to_vec()));
+        if prefix == EXPECTED {
+            Outcome::Crash
+        } else {
+            Outcome::Ok
+        }
+    });
+    let found = found.expect("comparison never solved");
+    assert!(found.starts_with(EXPECTED));
+}
+
+#[test]
+fn finds_bug_behind_a_logged_integer_comparison() {
+    // No probes or tokens, so only the logged comparison can lead there.
+    const EXPECTED: u32 = 0xCAFE_BABE;
+    let _lock = lock_map();
+    let mut engine = Engine::new(Config {
+        seeds: vec![b"ABCDEFGH".to_vec()],
+        cmp_sites: 1,
+        ..config()
+    })
+    .unwrap();
+    let found = fuzz(&mut engine, 200_000, |input| {
+        let Some(bytes) = input.first_chunk::<4>() else {
+            return Outcome::Ok;
+        };
+        let value = u32::from_be_bytes(*bytes);
+        cmplog::log(
+            0,
+            Operands::Integers {
+                left: value.into(),
+                right: EXPECTED.into(),
+                left_is_const: false,
+            },
+        );
+        if value == EXPECTED {
+            Outcome::Crash
+        } else {
+            Outcome::Ok
+        }
+    });
+    let found = found.expect("comparison never solved");
+    assert!(found.starts_with(&EXPECTED.to_be_bytes()));
 }
 
 #[test]

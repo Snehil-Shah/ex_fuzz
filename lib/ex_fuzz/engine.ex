@@ -45,13 +45,15 @@ defmodule ExFuzz.Engine do
     * `:rng_seed` - seeds the random number generator, for reproducible runs. `nil` seeds from the clock.
     * `:seeds` - the initial corpus. If empty, the engine starts from a single empty input.
     * `:tokens` - a dictionary of byte strings that mutations insert into inputs.
+    * `:cmp_sites` - the number of comparison sites.
   """
   @type opts :: %{
           map_len: pos_integer(),
           max_input_len: pos_integer(),
           rng_seed: non_neg_integer() | nil,
           seeds: [binary()],
-          tokens: [binary()]
+          tokens: [binary()],
+          cmp_sites: non_neg_integer()
         }
 
   @typedoc """
@@ -81,6 +83,10 @@ defmodule ExFuzz.Engine do
     hit(id)
     value
   end
+
+  @doc "Comparison probe: logs `left` and `right`, compared at site `id`."
+  @spec cmp(non_neg_integer(), term(), term(), boolean()) :: :ok
+  def cmp(_id, _left, _right, _left_is_const), do: :erlang.nif_error(:nif_not_loaded)
 
   @doc """
   Current value of probe `id`'s counter.

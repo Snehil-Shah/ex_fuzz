@@ -4,8 +4,8 @@ use std::sync::{Mutex, MutexGuard};
 
 static MAP_LOCK: Mutex<()> = Mutex::new(());
 
-/// The coverage map is process-wide and cargo runs tests on parallel threads,
-/// so every test that touches the map holds this lock.
+/// The coverage map and comparison log are process-wide and cargo runs tests on parallel threads,
+/// so every test that touches them holds this lock.
 pub(crate) fn lock_map() -> MutexGuard<'static, ()> {
     MAP_LOCK
         .lock()
