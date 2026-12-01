@@ -101,6 +101,30 @@ jobs:
           path: nifs
           merge-multiple: true
 
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Install cargo-about
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+
+      - name: Add third-party licenses
+        run: |
+          cargo about generate --locked --fail about.hbs -o THIRD_PARTY_LICENSES.html
+
+          for archive in nifs/*.tar.gz; do
+            files=$(tar -tzf "$archive")
+            dir=$(mktemp -d)
+            tar -xzf "$archive" -C "$dir"
+            cp THIRD_PARTY_LICENSES.html "$dir/"
+            tar -czf "$archive" -C "$dir" $files THIRD_PARTY_LICENSES.html
+          done
+
+          cp THIRD_PARTY_LICENSES.html nifs/
+
       - name: Create release
         uses: softprops/action-gh-release@v3
         with:
