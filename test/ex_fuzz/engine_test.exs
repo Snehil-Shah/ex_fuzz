@@ -98,10 +98,12 @@ defmodule ExFuzz.EngineTest do
     assert Engine.cmp_get(0) == [{"left", "rihgt"}]
   end
 
-  # Runs the engine's only seed, so the next input is a mutation.
+  # Runs the engine's only seed and its 4 calibration runs, so the next input is past calibration.
   defp run_the_seed(engine) do
-    Engine.next(engine)
-    Engine.report(engine, :ok)
+    for _run <- 0..4 do
+      Engine.next(engine)
+      Engine.report(engine, :ok)
+    end
   end
 
   test "hands out the seeds first and adds them to corpus" do

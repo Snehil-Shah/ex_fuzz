@@ -109,7 +109,8 @@ impl Engine {
                 "max_input_len must be at least 1".into(),
             ));
         }
-        let counters = coverage::init(config.coverage_probes);
+        // One counter per probe + the entry counter (Why? See `Engine::next`).
+        let counters = coverage::init(config.coverage_probes + 1);
         cmplog::init(config.cmp_sites);
         Ok(Self {
             // TODO: drivers will eventually be configurable via experimental flags.
@@ -125,6 +126,11 @@ impl Engine {
             return Err(Error::Protocol("the pending input must be reported first"));
         }
         coverage::reset();
+        // HACK: The last counter marks that a run reached the target, as the counter at the start of a
+        // C harness does, since C harnesses are instrumented with the code they fuzz. Our fuzz test body
+        // isn't, so a run that calls no instrumented code would otherwise cover nothing. LibAFL's power
+        // schedule weighs entries by how much they cover, and rejects an entry that covers nothing.
+        coverage::hit(coverage::len() - 1);
         self.inner.next()
     }
 
@@ -320,6 +326,7 @@ mod tests {
         coverage::hit(0);
         engine.next().unwrap();
         assert_eq!(coverage::get(0), 0, "next reset the map");
+        assert_eq!(coverage::get(7), 1, "and marked the entry");
 
         coverage::hit(0);
         engine.report(Outcome::Ok).unwrap();
@@ -331,14 +338,12 @@ mod tests {
     }
 
     #[test]
-    fn new_allocates_a_counter_per_coverage_probe() {
+    fn new_allocates_a_counter_per_coverage_probe_and_one_for_the_entry() {
         let _lock = lock_map();
         let _engine = Engine::new(base(16, 4096)).unwrap();
         assert_eq!(coverage::get(15), 0, "the last probe is inside the map");
-        let out_of_range = std::panic::catch_unwind(|| coverage::hit(16));
-        assert!(
-            out_of_range.is_err(),
-            "probe 16 is outside a 16-counter map"
-        );
+        assert_eq!(coverage::get(16), 0, "and the entry after it");
+        let out_of_range = std::panic::catch_unwind(|| coverage::hit(17));
+        assert!(out_of_range.is_err(), "the map ends after the entry");
     }
 }

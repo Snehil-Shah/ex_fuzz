@@ -53,6 +53,11 @@ pub(crate) fn hit(id: usize) {
     counter.store(next, Relaxed);
 }
 
+/// Number of counters.
+pub(crate) fn len() -> usize {
+    counters().len()
+}
+
 /// Get a probe's current hit count.
 pub(crate) fn get(id: usize) -> u8 {
     counters()[id].load(Relaxed)
@@ -80,6 +85,7 @@ mod tests {
     fn init_allocates_exactly_len_zeroed_counters() {
         let (_lock, map) = fresh_map(16);
         assert_eq!(map.len(), 16);
+        assert_eq!(len(), 16);
         assert!(map.iter().all(|c| c.load(Relaxed) == 0));
     }
 
