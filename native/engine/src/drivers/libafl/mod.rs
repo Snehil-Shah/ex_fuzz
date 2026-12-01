@@ -231,15 +231,6 @@ where
             .expect("Engine::report checks the protocol against awaiting_outcome()");
         *self.state.executions_mut() += 1;
 
-        // Log the comparisons for I2S, as `StdCmpObserver::post_exec` does.
-        if let Round::Trace(id) = self.round {
-            self.state
-                .metadata_or_insert_with(CmpValuesMetadata::new)
-                .add_from(self.cmp_sites, &mut CmpLog(cmplog::take()));
-            self.start_i2s(id)?;
-            return Ok(Verdict::None);
-        }
-
         let corpus_before = self.state.corpus().count();
         let solutions_before = self.state.solutions().count();
         let exit_kind = outcome.into();
@@ -248,10 +239,23 @@ where
         self.observers
             .post_exec_all(&mut self.state, &input, &exit_kind)?;
 
-        // Calibration runs aren't judged, as `CalibrationStage` runs the target outside the fuzzer.
-        if let Round::Calibrate(id) = self.round {
-            self.calibrate(id, exit_kind)?;
-            return Ok(Verdict::None);
+        // Trace and calibration runs are only judged when they fail.
+        match self.round {
+            Round::Trace(id) => {
+                // Log the comparisons for I2S, as `StdCmpObserver::post_exec` does.
+                self.state
+                    .metadata_or_insert_with(CmpValuesMetadata::new)
+                    .add_from(self.cmp_sites, &mut CmpLog(cmplog::take()));
+                let verdict = self.judge_failure(&input, exit_kind)?;
+                self.start_i2s(id)?;
+                return Ok(verdict);
+            }
+            Round::Calibrate(id) => {
+                let verdict = self.judge_failure(&input, exit_kind)?;
+                self.calibrate(id, exit_kind)?;
+                return Ok(verdict);
+            }
+            _ => {}
         }
 
         // Add to corpus if it's a seed.
@@ -350,6 +354,32 @@ where
             &self.observers,
         )?;
         Ok(())
+    }
+
+    /// Judge a failed run against the objective.
+    fn judge_failure(&mut self, input: &BytesInput, exit_kind: ExitKind) -> Result<Verdict, Error> {
+        if exit_kind == ExitKind::Ok {
+            return Ok(Verdict::None);
+        }
+        let result = self.fuzzer.check_results(
+            &mut self.state,
+            &mut self.mgr,
+            input,
+            &self.observers,
+            &exit_kind,
+        )?;
+        if !matches!(result, ExecuteInputResult::Solution) {
+            return Ok(Verdict::None);
+        }
+        self.fuzzer.process_execution(
+            &mut self.state,
+            &mut self.mgr,
+            input,
+            &result,
+            &exit_kind,
+            &self.observers,
+        )?;
+        Ok(Verdict::Solution)
     }
 
     /// Get the next input of the current round, starting a new round when needed.
@@ -732,13 +762,13 @@ mod tests {
             if varies && runs == 1 {
                 coverage::hit(1);
             }
-            assert_eq!(driver.report(Outcome::Crash).unwrap(), Verdict::None);
+            assert_eq!(driver.report(Outcome::Ok).unwrap(), Verdict::None);
             runs += 1;
         }
     }
 
     #[test]
-    fn an_entry_is_first_calibrated_by_unjudged_runs_of_it() {
+    fn an_entry_is_first_calibrated_by_runs_of_it() {
         let _lock = lock_map();
         let mut driver = seeded(&[b"a seed long enough for havoc to change it"]);
         assert_eq!(
@@ -749,11 +779,23 @@ mod tests {
             ),
             CALIBRATION_RUNS
         );
+    }
+
+    #[test]
+    fn failing_calibration_runs_are_solutions() {
+        let _lock = lock_map();
+        let mut driver = seeded(&[b"AAAA"]);
+        run(&mut driver, Outcome::Ok);
+
         assert_eq!(
-            driver.stats().solutions,
-            0,
-            "a crash while calibrating isn't judged"
+            run(&mut driver, Outcome::Crash),
+            (b"AAAA".to_vec(), Verdict::Solution)
         );
+        assert_eq!(
+            run(&mut driver, Outcome::Timeout),
+            (b"AAAA".to_vec(), Verdict::Solution)
+        );
+        assert_eq!(driver.stats().solutions, 2);
     }
 
     #[test]
@@ -878,7 +920,7 @@ mod tests {
     }
 
     #[test]
-    fn a_round_traces_its_entry_after_calibration_unjudged() {
+    fn a_round_traces_its_entry_after_calibration() {
         let _lock = lock_map();
         cmplog::init(1);
         let mut driver = build(
@@ -893,10 +935,10 @@ mod tests {
 
         assert_eq!(
             run(&mut driver, Outcome::Crash),
-            (b"AAAA".to_vec(), Verdict::None),
-            "the entry, unchanged, and a crash isn't a solution"
+            (b"AAAA".to_vec(), Verdict::Solution),
+            "the entry, unchanged, and a crash is a solution"
         );
-        assert_eq!(driver.stats().solutions, 0);
+        assert_eq!(driver.stats().solutions, 1);
         assert_eq!(driver.stats().corpus, 1);
     }
 
