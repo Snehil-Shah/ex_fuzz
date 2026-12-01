@@ -36,7 +36,7 @@ use libafl::{
     state::{HasCorpus, HasExecutions, HasMaxSize, HasRand, HasSolutions, StdState},
 };
 use libafl_bolts::{
-    ToSlice, current_nanos,
+    Named, ToSlice, current_nanos,
     rands::StdRand,
     tuples::{Merge, tuple_list},
 };
@@ -172,6 +172,24 @@ struct Calibration {
     unstable: bool,
 }
 
+/// A scheduler whose entry weights can be rebuilt.
+trait RefreshWeights<S> {
+    /// Rebuild the weights from each entry's current data.
+    fn refresh_weights(&self, state: &mut S) -> Result<(), libafl::Error>;
+}
+
+impl<C, O, M, S> RefreshWeights<S>
+    for IndexesLenTimeMinimizerScheduler<StdWeightedScheduler<C, O>, BytesInput, M>
+where
+    C: Named,
+    M: CanTrack,
+    S: HasCorpus<BytesInput> + HasMetadata,
+{
+    fn refresh_weights(&self, state: &mut S) -> Result<(), libafl::Error> {
+        self.base().create_alias_table(state)
+    }
+}
+
 /// The engine's LibAFL parts, plus the state needed to drive the stages step by step.
 struct LibAflDriver<Z, S, EM, OT, HM, IM> {
     /// Scheduler, feedback and objective.
@@ -213,6 +231,7 @@ unsafe impl<Z, S, EM, OT, HM, IM> Send for LibAflDriver<Z, S, EM, OT, HM, IM> {}
 impl<Z, S, EM, OT, HM, IM> Driver for LibAflDriver<Z, S, EM, OT, HM, IM>
 where
     Z: ExecutionProcessor<EM, BytesInput, OT, S> + HasScheduler<BytesInput, S>,
+    <Z as HasScheduler<BytesInput, S>>::Scheduler: RefreshWeights<S>,
     HM: Mutator<BytesInput, S>,
     IM: Mutator<BytesInput, S>,
     S: HasCorpus<BytesInput>
@@ -305,6 +324,7 @@ impl<Z, S, EM, OT, HM, IM> LibAflDriver<Z, S, EM, OT, HM, IM>
 where
     OT: ObserversTuple<BytesInput, S>,
     Z: ExecutionProcessor<EM, BytesInput, OT, S> + HasScheduler<BytesInput, S>,
+    <Z as HasScheduler<BytesInput, S>>::Scheduler: RefreshWeights<S>,
     HM: Mutator<BytesInput, S>,
     IM: Mutator<BytesInput, S>,
     S: HasCorpus<BytesInput>
@@ -483,6 +503,11 @@ where
         metadata.set_cycle_and_time((total, runs));
         metadata.set_bitmap_size(bitmap_size);
         metadata.set_handicap(handicap);
+        drop(testcase);
+
+        // NOTE: The scheduler only rebuilds its weights when an entry is added, which is before the entry is
+        // calibrated, so it would keep a placeholder weight until the next one. Hence, we rebuild them now.
+        self.fuzzer.scheduler().refresh_weights(&mut self.state)?;
         Ok(())
     }
 
