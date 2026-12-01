@@ -70,7 +70,6 @@ jobs:
           path: |
             deps
             _build
-            !_build/test/lib/sample_dep
           key: mix-${{ runner.os }}-${{ matrix.otp }}-${{ matrix.elixir }}-test-${{ hashFiles('mix.lock') }}
           restore-keys: |
             mix-${{ runner.os }}-${{ matrix.otp }}-${{ matrix.elixir }}-test-
@@ -79,10 +78,12 @@ jobs:
         run: mix deps.get --only test
 
       - name: Remove compiled application files
-        run: mix clean
+        run: |
+          mix clean
+          mix deps.clean sample_dep --build
 
       - name: Run tests
-        run: mix test
+        run: mix test --warnings-as-errors
 
       - name: Run native tests
         run: cargo test
@@ -144,8 +145,11 @@ jobs:
       - name: Check formatting
         run: mix format --check-formatted
 
+      # In `:test`, so `test/support` compiles too.
       - name: Compile
         run: mix compile --warnings-as-errors
+        env:
+          MIX_ENV: test
 
       - name: Run Credo
         run: mix credo
