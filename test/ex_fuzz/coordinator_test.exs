@@ -78,12 +78,13 @@ defmodule ExFuzz.CoordinatorTest do
     cached = Corpus.load_cache(Fixtures.FuzzTest, :"fuzz finds the planted bug")
     assert cached != []
 
-    # Every seed joins the corpus + fixture's own seed.
+    # The cached inputs and the fixture's own seed, run as seeds.
     seeds = length(cached) + 1
 
     with_node_io(fn ->
       task = coordinate_at(~s(fuzz "finds the planted bug"), max_execs: seeds)
-      assert {:done, %{engine: %{corpus: ^seeds}}} = await(task)
+      assert {:done, %{engine: %{corpus: corpus}}} = await(task)
+      assert corpus in 2..seeds, "cached inputs reach coverage the fixture's seed doesn't"
     end)
   end
 

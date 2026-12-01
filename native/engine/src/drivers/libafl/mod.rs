@@ -258,28 +258,13 @@ where
             _ => {}
         }
 
-        // Add to corpus if it's a seed.
+        let added = self.evaluate(&input, exit_kind)?;
         let seed = self.seeds.pop_front().is_some();
-        if seed {
-            self.add_seed(&input, exit_kind)?;
-        } else if let Round::I2s(_) = self.round {
-            self.i2s.report(
-                &mut self.fuzzer,
-                &mut self.state,
-                &mut self.mgr,
-                &self.observers,
-                &input,
-                exit_kind,
-            )?;
-        } else {
-            self.power.report(
-                &mut self.fuzzer,
-                &mut self.state,
-                &mut self.mgr,
-                &self.observers,
-                &input,
-                exit_kind,
-            )?;
+        if !seed {
+            match self.round {
+                Round::I2s(_) => self.i2s.post_exec(&mut self.state, added)?,
+                _ => self.power.post_exec(&mut self.state, added)?,
+            }
         }
 
         Ok(if self.state.solutions().count() > solutions_before {
@@ -329,31 +314,25 @@ where
         + HasNamedMetadata
         + HasRand,
 {
-    /// Add a seed to the corpus after its run.
-    fn add_seed(&mut self, input: &BytesInput, exit_kind: ExitKind) -> Result<(), Error> {
+    /// Add a run's input to the corpus if it reached new coverage, or to the solutions if it failed.
+    fn evaluate(
+        &mut self,
+        input: &BytesInput,
+        exit_kind: ExitKind,
+    ) -> Result<Option<CorpusId>, Error> {
         // Count its path for the power schedule.
         self.fuzzer
             .scheduler_mut()
             .on_evaluation(&mut self.state, input, &self.observers)?;
-        let result = match self.fuzzer.check_results(
+        let (_result, added) = self.fuzzer.evaluate_execution(
             &mut self.state,
             &mut self.mgr,
             input,
             &self.observers,
             &exit_kind,
-        )? {
-            ExecuteInputResult::None => ExecuteInputResult::Corpus,
-            result => result,
-        };
-        self.fuzzer.process_execution(
-            &mut self.state,
-            &mut self.mgr,
-            input,
-            &result,
-            &exit_kind,
-            &self.observers,
+            true,
         )?;
-        Ok(())
+        Ok(added)
     }
 
     /// Judge a failed run against the objective.
@@ -696,7 +675,7 @@ mod tests {
     }
 
     #[test]
-    fn every_seed_joins_the_corpus_without_being_a_new_find() {
+    fn seeds_join_the_corpus_only_with_new_coverage_without_being_new_finds() {
         let _lock = lock_map();
         let mut driver = seeded(&[b"one", b"two", b"three"]);
         assert_eq!(
@@ -705,14 +684,14 @@ mod tests {
             "nothing is in the corpus before it has run"
         );
 
-        let verdicts: Vec<Verdict> = (0..3).map(|_| run(&mut driver, Outcome::Ok).1).collect();
+        let verdicts = [
+            run_reaching(&mut driver, &[0]),
+            run_reaching(&mut driver, &[0, 1]),
+            run_reaching(&mut driver, &[1]),
+        ];
 
         assert_eq!(verdicts, [Verdict::None; 3], "a seed is not a new find");
-        assert_eq!(
-            driver.stats().corpus,
-            3,
-            "even though none reached new coverage"
-        );
+        assert_eq!(driver.stats().corpus, 2, "the third reached nothing new");
     }
 
     #[test]
@@ -732,8 +711,8 @@ mod tests {
     fn rounds_start_once_every_seed_has_run() {
         let _lock = lock_map();
         let mut driver = seeded(&[b"one", b"two"]);
-        run(&mut driver, Outcome::Ok);
-        run(&mut driver, Outcome::Ok);
+        run_reaching(&mut driver, &[0]);
+        run_reaching(&mut driver, &[1]);
         assert_eq!(driver.stats().corpus, 2);
 
         let input = run(&mut driver, Outcome::Ok).0;

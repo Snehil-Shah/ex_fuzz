@@ -5,12 +5,9 @@
 use libafl::{
     HasMetadata,
     corpus::{Corpus, CorpusId},
-    executors::ExitKind,
-    fuzzer::{ExecutionProcessor, HasScheduler},
     inputs::BytesInput,
     mutators::{MutationResult, Mutator},
-    observers::ObserversTuple,
-    schedulers::{Scheduler, TestcaseScore, testcase_score::CorpusPowerTestcaseScore},
+    schedulers::{TestcaseScore, testcase_score::CorpusPowerTestcaseScore},
     stages::mutational::DEFAULT_MUTATIONAL_MAX_ITERATIONS,
     state::{HasCorpus, HasRand},
 };
@@ -86,26 +83,15 @@ impl<M> MutationalStage<M> {
         Ok(None)
     }
 
-    /// Judge a run of the last mutation, and tell the mutator what it added.
-    pub(super) fn report<Z, S, EM, OT>(
+    /// Tell the mutator what the run of the last mutation added to the corpus.
+    pub(super) fn post_exec<S>(
         &mut self,
-        fuzzer: &mut Z,
         state: &mut S,
-        mgr: &mut EM,
-        observers: &OT,
-        input: &BytesInput,
-        exit_kind: ExitKind,
+        added: Option<CorpusId>,
     ) -> Result<(), Error>
     where
         M: Mutator<BytesInput, S>,
-        Z: ExecutionProcessor<EM, BytesInput, OT, S> + HasScheduler<BytesInput, S>,
-        OT: ObserversTuple<BytesInput, S>,
     {
-        fuzzer
-            .scheduler_mut()
-            .on_evaluation(state, input, observers)?;
-        let (_result, added) =
-            fuzzer.evaluate_execution(state, mgr, input, observers, &exit_kind, true)?;
         self.mutator.post_exec(state, added)?;
         Ok(())
     }

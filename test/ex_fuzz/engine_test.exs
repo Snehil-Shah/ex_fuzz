@@ -106,12 +106,16 @@ defmodule ExFuzz.EngineTest do
     end
   end
 
-  test "hands out the seeds first and adds them to corpus" do
-    {:ok, engine} = Engine.new(opts(%{seeds: ["one", "two"]}))
+  test "hands out the seeds first, adding those that reach new coverage to the corpus" do
+    {:ok, engine} = Engine.new(opts(%{seeds: ["one", "two", "three"]}))
     assert Engine.next(engine) == "one"
     assert Engine.report(engine, :ok) == :none
     assert Engine.next(engine) == "two"
+    Engine.coverage_hit(0)
     assert Engine.report(engine, :ok) == :none
+    assert Engine.next(engine) == "three"
+    assert Engine.report(engine, :ok) == :none
+    # "one" for the entry counter and "two" for probe 0.
     assert %{corpus: 2} = Engine.stats(engine)
   end
 
