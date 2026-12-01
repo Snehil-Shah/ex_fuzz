@@ -163,12 +163,12 @@ defmodule ExFuzz.Worker do
 
   defp engine_opts(settings, instrumented, seeds) do
     %{
-      map_len: instrumented.probes,
-      max_input_len: Keyword.get(settings, :max_input_len, @default_max_input_len),
-      rng_seed: Keyword.get(settings, :rng_seed),
-      seeds: seeds,
+      coverage_probes: instrumented.coverage_probes,
+      cmp_sites: instrumented.cmp_sites,
       tokens: instrumented.tokens,
-      cmp_sites: instrumented.cmp_sites
+      seeds: seeds,
+      max_input_len: Keyword.get(settings, :max_input_len, @default_max_input_len),
+      rng_seed: Keyword.get(settings, :rng_seed)
     }
   end
 

@@ -5,12 +5,12 @@ alias ExFuzz.Engine
 
 {:ok, engine} =
   Engine.new(%{
-    map_len: 1,
-    max_input_len: 4_096,
-    rng_seed: 1,
-    seeds: ["{}"],
+    coverage_probes: 1,
+    cmp_sites: 0,
     tokens: [],
-    cmp_sites: 0
+    seeds: ["{}"],
+    max_input_len: 4_096,
+    rng_seed: 1
   })
 
 Benchee.run(%{

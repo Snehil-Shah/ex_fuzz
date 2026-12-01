@@ -3,126 +3,99 @@ defmodule ExFuzz.EngineTest do
 
   alias ExFuzz.Engine
 
-  # Crashes only on inputs starting with "FUZZ".
-  defmodule PlantedBug do
-    alias ExFuzz.Engine
-
-    def parse(<<?F, rest::binary>>) do
-      Engine.hit(1)
-      s1(rest)
-    end
-
-    def parse(_) do
-      Engine.hit(0)
-      :ok
-    end
-
-    defp s1(<<?U, rest::binary>>) do
-      Engine.hit(2)
-      s2(rest)
-    end
-
-    defp s1(_), do: :ok
-
-    defp s2(<<?Z, rest::binary>>) do
-      Engine.hit(3)
-      s3(rest)
-    end
-
-    defp s2(_), do: :ok
-
-    defp s3(<<?Z, _::binary>>) do
-      Engine.hit(4)
-      raise "planted bug"
-    end
-
-    defp s3(_), do: :ok
-  end
-
-  # Crashes only behind comparisons it logs with `Engine.cmp/4`.
-  defmodule Compared do
-    alias ExFuzz.Engine
-
-    def bytes(input) do
-      prefix = binary_part(input, 0, min(byte_size(input), 7))
-      Engine.cmp(0, "CMPLOG!", prefix, true)
-      if prefix == "CMPLOG!", do: raise("bytes")
-    end
-
-    def integer(<<n::32, _::binary>>) do
-      Engine.cmp(0, 0xCAFEBABE, n, true)
-      if n == 0xCAFEBABE, do: raise("integer")
-    end
-
-    def integer(_), do: :ok
-
-    def other_terms(_input) do
-      Engine.cmp(0, :atom, %{}, false)
-      Engine.cmp(0, -1, 70_000, false)
-    end
-  end
-
   defp opts(overrides \\ %{}) do
     Map.merge(
-      %{map_len: 8, max_input_len: 4096, rng_seed: 42, seeds: ["AAAA"], tokens: [], cmp_sites: 0},
+      %{
+        coverage_probes: 8,
+        cmp_sites: 0,
+        tokens: [],
+        seeds: ["AAAA"],
+        max_input_len: 4096,
+        rng_seed: 42
+      },
       overrides
     )
   end
 
-  # The caller-owned fuzz loop. Returns the input that triggered the
-  # objective, or nil once the budget is spent.
-  defp fuzz(_engine, _target, 0), do: nil
-
-  defp fuzz(engine, target, budget) do
-    input = Engine.next(engine)
-
-    outcome =
-      try do
-        target.(input)
-        :ok
-      rescue
-        _ -> :crash
-      end
-
-    case Engine.report(engine, outcome) do
-      :solution -> input
-      _verdict -> fuzz(engine, target, budget - 1)
-    end
-  end
-
-  test "probes write into the coverage map and next resets it" do
+  test "coverage probes write into the coverage map and next resets it" do
     {:ok, engine} = Engine.new(opts())
-    Engine.hit(5)
-    Engine.hit(5)
+    Engine.coverage_hit(5)
+    Engine.coverage_hit(5)
     assert Engine.coverage_get(5) == 2
     Engine.next(engine)
     assert Engine.coverage_get(5) == 0
   end
 
-  test "finds a bug behind a 4-byte magic prefix using coverage feedback" do
-    {:ok, engine} = Engine.new(opts())
-    found = fuzz(engine, &PlantedBug.parse/1, 2_000_000)
-
-    assert is_binary(found), "planted bug not found within budget"
-    assert String.starts_with?(found, "FUZZ")
-    assert %{solutions: 1, executions: executions, corpus: corpus} = Engine.stats(engine)
-    assert executions > 0
-    assert corpus > 1
+  # Starts a trace run, the first round's first input, during which the comparison probes record.
+  defp trace_run(cmp_sites \\ 1) do
+    {:ok, engine} = Engine.new(opts(%{cmp_sites: cmp_sites}))
+    run_the_seed(engine)
+    Engine.next(engine)
+    engine
   end
 
-  test "solves a logged comparison of binaries" do
-    {:ok, engine} = Engine.new(opts(%{seeds: ["AAAAAAAA"], cmp_sites: 1}))
-    assert "CMPLOG!" <> _ = fuzz(engine, &Compared.bytes/1, 200_000)
-  end
-
-  test "solves a logged comparison of integers" do
-    {:ok, engine} = Engine.new(opts(%{seeds: ["ABCDEFGH"], cmp_sites: 1}))
-    assert <<0xCAFEBABE::32, _::binary>> = fuzz(engine, &Compared.integer/1, 200_000)
-  end
-
-  test "logs any terms without failing" do
+  test "comparison probes record only during a trace run, until it's reported" do
     {:ok, engine} = Engine.new(opts(%{cmp_sites: 1}))
-    assert fuzz(engine, &Compared.other_terms/1, 1_000) == nil
+    Engine.cmp_const(0, "MAGIC", "MAGIX")
+    assert Engine.cmp_get(0) == []
+
+    run_the_seed(engine)
+    Engine.next(engine)
+    Engine.cmp_const(0, "MAGIC", "MAGIX")
+    assert Engine.cmp_get(0) == [{"MAGIC", "MAGIX"}]
+
+    Engine.report(engine, :ok)
+    assert Engine.cmp_get(0) == []
+  end
+
+  test "cmp_pair and cmp_const log integers" do
+    trace_run(2)
+    Engine.cmp_pair(0, 1, 70_000)
+    Engine.cmp_const(1, 0xCAFEBABE, 7)
+    assert Engine.cmp_get(0) == [{1, 70_000}]
+    assert Engine.cmp_get(1) == [{0xCAFEBABE, 7}]
+  end
+
+  test "a binary compared with a map or a list is logged against its keys or elements" do
+    trace_run(2)
+    Engine.cmp_pair(0, %{"tpye" => 1, atom: 2}, "type")
+    Engine.cmp_pair(1, "b", ["a", "b", 3])
+    assert Engine.cmp_get(0) == [{"type", "tpye"}]
+    assert Engine.cmp_get(1) == [{"b", "a"}, {"b", "b"}]
+  end
+
+  test "terms that aren't binaries or integers aren't logged" do
+    trace_run()
+    Engine.cmp_pair(0, :atom, %{})
+    Engine.cmp_pair(0, 1.5, 2)
+    assert Engine.cmp_get(0) == []
+  end
+
+  test "cmp_expected logs a literal against the whole term or the bytes at an offset" do
+    trace_run(4)
+    Engine.cmp_expected(0, "exactly", [{[], "exact"}])
+    Engine.cmp_expected(1, "headers:MAGIX!", [{[], 8, "MAGIC"}])
+    Engine.cmp_expected(2, "data.jsno", [{[], -5, ".json"}])
+    Engine.cmp_expected(3, "ab", [{[], 8, "MAGIC"}])
+    assert Engine.cmp_get(0) == [{"exact", "exactly"}]
+    assert Engine.cmp_get(1) == [{"MAGIC", "MAGIX"}]
+    assert Engine.cmp_get(2) == [{".json", ".jsno"}]
+    assert Engine.cmp_get(3) == [{"MAGIC", ""}], "as many bytes as there are"
+  end
+
+  test "cmp_expected follows paths through tuples, lists and maps, a site per entry" do
+    trace_run(3)
+    term = {:ok, %{"data" => [7], "tpye" => 1}}
+    Engine.cmp_expected(0, term, [{[1, "data", 0], 0xCAFEBABE}, {[1], "type"}, {[2], "none"}])
+    assert Engine.cmp_get(0) == [{0xCAFEBABE, 7}]
+    assert Engine.cmp_get(1) == [{"type", "data"}, {"type", "tpye"}]
+    assert Engine.cmp_get(2) == [], "nothing at that path"
+  end
+
+  test "cmp_paths logs the values at two paths against each other" do
+    trace_run()
+    Engine.cmp_paths(0, {"left", {"rihgt"}}, [0], [1, 0])
+    assert Engine.cmp_get(0) == [{"left", "rihgt"}]
   end
 
   # Runs the engine's only seed, so the next input is a mutation.
@@ -144,10 +117,10 @@ defmodule ExFuzz.EngineTest do
     {:ok, engine} = Engine.new(opts())
     run_the_seed(engine)
     Engine.next(engine)
-    Engine.hit(0)
+    Engine.coverage_hit(0)
     assert Engine.report(engine, :ok) == :corpus
     Engine.next(engine)
-    Engine.hit(0)
+    Engine.coverage_hit(0)
     assert Engine.report(engine, :ok) == :none
   end
 
@@ -162,8 +135,8 @@ defmodule ExFuzz.EngineTest do
   end
 
   test "rejects invalid options with an error tuple" do
-    assert {:error, message} = Engine.new(opts(%{map_len: 0}))
-    assert message =~ "map_len"
+    assert {:error, message} = Engine.new(opts(%{coverage_probes: 0}))
+    assert message =~ "coverage_probes"
 
     assert {:error, _} = Engine.new(opts(%{max_input_len: 0}))
   end

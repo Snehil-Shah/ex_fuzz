@@ -73,6 +73,11 @@ pub(crate) fn log(site: usize, operands: Operands) {
     site.hits += 1;
 }
 
+/// Get a site's logged comparisons.
+pub(crate) fn get(site: usize) -> Vec<Operands> {
+    sites()[site].values.clone()
+}
+
 /// Stop recording and take every site's log.
 pub(crate) fn take() -> Vec<Site> {
     ENABLED.store(false, Relaxed);
@@ -111,6 +116,18 @@ mod tests {
         assert_eq!(sites[0].hits, 1);
         assert_eq!(sites[0].values, [integers(3, 4)]);
         assert_eq!(take()[0].hits, 0, "take stops recording");
+    }
+
+    #[test]
+    fn get_reads_a_site() {
+        let _lock = lock_map();
+        init(2);
+        enable();
+        log(1, integers(1, 2));
+
+        assert_eq!(get(1), [integers(1, 2)]);
+        assert_eq!(get(0), []);
+        assert_eq!(take()[1].values, [integers(1, 2)], "still recorded");
     }
 
     #[test]

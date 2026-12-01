@@ -1,4 +1,4 @@
-defmodule SampleDep.Comparisons do
+defmodule SampleDep.Operators do
   @moduledoc false
 
   # Comparisons in bodies.
@@ -10,8 +10,8 @@ defmodule SampleDep.Comparisons do
   def literal(a), do: a == "literal"
   def filter(list), do: for(x <- list, x > 1, do: x)
 
-  # Sends `:left`, then `:right`.
-  def in_order(pid), do: send(pid, :left) == send(pid, :right)
+  # Sends `left`, then `right`.
+  def in_order(pid, left, right), do: send(pid, left) == send(pid, right)
 
   # Two constants: nothing to log.
   def constants, do: :a == :b

@@ -96,7 +96,7 @@ defmodule ExFuzz.RunnerTest do
     assert_received {:ex_fuzz, :stats, _}
   end
 
-  defp grows(input), do: if(byte_size(input) > 4, do: ExFuzz.Engine.hit(0))
+  defp grows(input), do: if(byte_size(input) > 4, do: ExFuzz.Engine.coverage_hit(0))
 
   test "sends inputs that reach new coverage periodically" do
     me = self()

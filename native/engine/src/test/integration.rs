@@ -6,9 +6,9 @@ use crate::fuzzer::{Config, Engine, Outcome, Verdict};
 use crate::test::support::lock_map;
 
 /// Crashes only on inputs starting with "FUZZ".
-fn planted_bug(input: &[u8], probes: bool) -> Outcome {
+fn planted_bug(input: &[u8], coverage: bool) -> Outcome {
     let hit = |id| {
-        if probes {
+        if coverage {
             coverage::hit(id)
         }
     };
@@ -37,12 +37,12 @@ fn fuzz(engine: &mut Engine, budget: u64, target: impl Fn(&[u8]) -> Outcome) -> 
 /// Base config.
 fn config() -> Config {
     Config {
-        map_len: 8,
+        coverage_probes: 8,
+        cmp_sites: 0,
+        tokens: Vec::new(),
+        seeds: vec![b"AAAA".to_vec()],
         max_input_len: 4096,
         rng_seed: Some(42),
-        seeds: vec![b"AAAA".to_vec()],
-        tokens: Vec::new(),
-        cmp_sites: 0,
     }
 }
 
@@ -58,7 +58,7 @@ fn finds_bug_behind_four_byte_magic_with_coverage() {
 
 #[test]
 fn does_not_find_bug_without_coverage() {
-    // Control: the same search with no probes is blind (odds ~1 in 2^32 per input).
+    // Control: the same search with no coverage probes is blind (odds ~1 in 2^32 per input).
     let _lock = lock_map();
     let mut engine = Engine::new(config()).unwrap();
     assert_eq!(
@@ -69,7 +69,7 @@ fn does_not_find_bug_without_coverage() {
 
 #[test]
 fn finds_bug_behind_a_token() {
-    // No probes, so only the token can lead there.
+    // No coverage probes, so only the token can lead there.
     const TOKEN: &[u8] = b"ExFuzzToken";
     let _lock = lock_map();
     let mut engine = Engine::new(Config {
@@ -90,12 +90,12 @@ fn finds_bug_behind_a_token() {
 
 #[test]
 fn finds_bug_behind_a_logged_comparison() {
-    // No probes or tokens, so only the logged comparison can lead there.
+    // No coverage probes or tokens, so only the logged comparison can lead there.
     const EXPECTED: &[u8] = b"CMPLOG!";
     let _lock = lock_map();
     let mut engine = Engine::new(Config {
-        seeds: vec![b"AAAAAAAA".to_vec()],
         cmp_sites: 1,
+        seeds: vec![b"AAAAAAAA".to_vec()],
         ..config()
     })
     .unwrap();
@@ -114,12 +114,12 @@ fn finds_bug_behind_a_logged_comparison() {
 
 #[test]
 fn finds_bug_behind_a_logged_integer_comparison() {
-    // No probes or tokens, so only the logged comparison can lead there.
+    // No coverage probes or tokens, so only the logged comparison can lead there.
     const EXPECTED: u32 = 0xCAFE_BABE;
     let _lock = lock_map();
     let mut engine = Engine::new(Config {
-        seeds: vec![b"ABCDEFGH".to_vec()],
         cmp_sites: 1,
+        seeds: vec![b"ABCDEFGH".to_vec()],
         ..config()
     })
     .unwrap();

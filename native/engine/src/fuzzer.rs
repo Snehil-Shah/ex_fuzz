@@ -11,18 +11,18 @@ use crate::{cmplog, coverage};
 /// Engine configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// Number of probes.
-    pub map_len: usize,
+    /// Number of coverage probes.
+    pub coverage_probes: usize,
+    /// Number of comparison sites.
+    pub cmp_sites: usize,
+    /// Dictionary of byte strings that mutations insert into inputs.
+    pub tokens: Vec<Vec<u8>>,
+    /// Initial corpus. If empty, the engine starts from a single empty input.
+    pub seeds: Vec<Vec<u8>>,
     /// Upper bound on generated input length, in bytes.
     pub max_input_len: usize,
     /// Seed for the engine's random number generator. `None` seeds from the clock.
     pub rng_seed: Option<u64>,
-    /// Initial corpus. If empty, the engine starts from a single empty input.
-    pub seeds: Vec<Vec<u8>>,
-    /// Dictionary of byte strings that mutations insert into inputs.
-    pub tokens: Vec<Vec<u8>>,
-    /// Number of comparison sites.
-    pub cmp_sites: usize,
 }
 
 /// How the target finished running an input.
@@ -99,15 +99,17 @@ pub struct Engine {
 impl Engine {
     /// Create an engine with a new coverage map.
     pub fn new(config: Config) -> Result<Self, Error> {
-        if config.map_len == 0 {
-            return Err(Error::InvalidConfig("map_len must be at least 1".into()));
+        if config.coverage_probes == 0 {
+            return Err(Error::InvalidConfig(
+                "coverage_probes must be at least 1".into(),
+            ));
         }
         if config.max_input_len == 0 {
             return Err(Error::InvalidConfig(
                 "max_input_len must be at least 1".into(),
             ));
         }
-        let counters = coverage::init(config.map_len);
+        let counters = coverage::init(config.coverage_probes);
         cmplog::init(config.cmp_sites);
         Ok(Self {
             // TODO: drivers will eventually be configurable via experimental flags.
@@ -162,14 +164,14 @@ mod tests {
     use crate::test::support::lock_map;
 
     /// Config with no seeds and a clock-seeded RNG.
-    fn base(map_len: usize, max_input_len: usize) -> Config {
+    fn base(coverage_probes: usize, max_input_len: usize) -> Config {
         Config {
-            map_len,
+            coverage_probes,
+            cmp_sites: 0,
+            tokens: Vec::new(),
+            seeds: Vec::new(),
             max_input_len,
             rng_seed: None,
-            seeds: Vec::new(),
-            tokens: Vec::new(),
-            cmp_sites: 0,
         }
     }
 
@@ -329,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn new_allocates_a_map_of_exactly_map_len() {
+    fn new_allocates_a_counter_per_coverage_probe() {
         let _lock = lock_map();
         let _engine = Engine::new(base(16, 4096)).unwrap();
         assert_eq!(coverage::get(15), 0, "the last probe is inside the map");

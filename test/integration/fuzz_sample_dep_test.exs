@@ -12,8 +12,8 @@ defmodule ExFuzz.FuzzSampleDepTest do
     on_exit(fn -> clear_corpus(FuzzSampleDepTest) end)
   end
 
-  # Fuzzes `target` for up to `budget` runs.
-  defp find(target, module, budget \\ 200_000) do
+  # Fuzzes `target` from `:seeds` for up to `:budget` runs.
+  defp find(target, module, opts \\ []) do
     restore_on_exit(module)
 
     settings =
@@ -22,10 +22,12 @@ defmodule ExFuzz.FuzzSampleDepTest do
         io: self(),
         max_input_len: 64,
         rng_seed: 1,
-        max_execs: budget
+        max_execs: Keyword.get(opts, :budget, 200_000)
       )
 
-    case Worker.run(settings, @context, ["AAAA"], [module], 1_000, target) do
+    seeds = Keyword.get(opts, :seeds, ["AAAA"])
+
+    case Worker.run(settings, @context, seeds, [module], 1_000, target) do
       {:solution, solution, _path} -> solution
       :ok -> nil
     end
@@ -41,7 +43,7 @@ defmodule ExFuzz.FuzzSampleDepTest do
 
   test "finds a bug past a nesting depth" do
     assert %{input: "[[[[[[[[[[[[[[[[[" <> _} =
-             find(&SampleDep.Nesting.check/1, SampleDep.Nesting, 10_000)
+             find(&SampleDep.Nesting.check/1, SampleDep.Nesting, budget: 10_000)
   end
 
   # The crashing server logs its error report.
@@ -56,6 +58,43 @@ defmodule ExFuzz.FuzzSampleDepTest do
              find(&SampleDep.Checksum.check/1, SampleDep.Checksum)
 
     assert sum == :erlang.phash2(data, 2 ** 32)
+  end
+
+  test "finds a bug behind a map key" do
+    assert %{input: input} = find(&SampleDep.MapKey.check/1, SampleDep.MapKey, budget: 100)
+    assert input =~ "type"
+  end
+
+  test "finds a bug behind a digest comparison" do
+    assert %{input: <<digest::binary-size(16), data::binary>>} =
+             find(&SampleDep.Digest.check/1, SampleDep.Digest, budget: 10_000)
+
+    assert digest == :crypto.hash(:md5, data)
+  end
+
+  test "finds a bug behind a guard comparing two variables" do
+    assert %{input: input} =
+             find(&SampleDep.EqualGuard.check/1, SampleDep.EqualGuard,
+               budget: 1_000,
+               seeds: ["abcdefgh,ijklmnop"]
+             )
+
+    assert [same, same] = String.split(input, ",", parts: 2)
+  end
+
+  test "finds a bug behind a repeated variable" do
+    assert %{input: input} =
+             find(&SampleDep.Repeated.check/1, SampleDep.Repeated,
+               budget: 1_000,
+               seeds: ["abcdefgh,ijklmnop"]
+             )
+
+    assert [same, same] = String.split(input, ",", parts: 2)
+  end
+
+  test "finds a bug behind an integer in a case" do
+    assert %{input: <<0xCAFEBABE::32-little, _::binary>>} =
+             find(&SampleDep.IntegerCase.check/1, SampleDep.IntegerCase, budget: 1_000)
   end
 
   test "finds an infinite loop" do

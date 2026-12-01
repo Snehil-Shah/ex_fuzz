@@ -72,7 +72,7 @@ impl CmpMap for CmpLog {
     }
 
     fn values_of(&self, idx: usize, execution: usize) -> Option<CmpValues> {
-        self.0[idx].values.get(execution).map(cmp_values)
+        self.0[idx].values.get(execution).and_then(cmp_values)
     }
 
     fn reset(&mut self) -> Result<(), libafl::Error> {
@@ -81,10 +81,16 @@ impl CmpMap for CmpLog {
     }
 }
 
-/// `operands` as LibAFL's [`CmpValues`].
-fn cmp_values(operands: &Operands) -> CmpValues {
-    match *operands {
+/// `operands` as LibAFL's [`CmpValues`], or `None` if there is nothing to replace.
+fn cmp_values(operands: &Operands) -> Option<CmpValues> {
+    Some(match *operands {
         Operands::Bytes(ref left, ref right) => {
+            // NOTE: `I2SRandReplace` settles for a shared first byte (`"tpye"` vs `"type"` writes `t` over `t`).
+            // Hence, we trim to only the differing bytes before replacement.
+            let (left, right) = trim(left, right);
+            if left.is_empty() || right.is_empty() {
+                return None;
+            }
             CmpValues::Bytes((cmplog_bytes(left), cmplog_bytes(right)))
         }
         Operands::Integers {
@@ -97,7 +103,20 @@ fn cmp_values(operands: &Operands) -> CmpValues {
             n if n <= u32::MAX.into() => CmpValues::U32((left as u32, right as u32, left_is_const)),
             _ => CmpValues::U64((left, right, left_is_const)),
         },
-    }
+    })
+}
+
+/// Both byte strings without their common prefix and suffix.
+fn trim<'a>(left: &'a [u8], right: &'a [u8]) -> (&'a [u8], &'a [u8]) {
+    let prefix = left.iter().zip(right).take_while(|(a, b)| a == b).count();
+    let (left, right) = (&left[prefix..], &right[prefix..]);
+    let suffix = left
+        .iter()
+        .rev()
+        .zip(right.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    (&left[..left.len() - suffix], &right[..right.len() - suffix])
 }
 
 fn cmplog_bytes(bytes: &[u8]) -> CmplogBytes {
@@ -453,12 +472,12 @@ mod tests {
 
     fn config() -> Config {
         Config {
-            map_len: 8,
+            coverage_probes: 8,
+            cmp_sites: 0,
+            tokens: Vec::new(),
+            seeds: vec![b"AAAA".to_vec()],
             max_input_len: 4096,
             rng_seed: Some(42),
-            seeds: vec![b"AAAA".to_vec()],
-            tokens: Vec::new(),
-            cmp_sites: 0,
         }
     }
 
@@ -645,7 +664,7 @@ mod tests {
         assert_eq!(driver.stats().corpus, 1);
     }
 
-    fn integers(left: u64, right: u64) -> CmpValues {
+    fn integers(left: u64, right: u64) -> Option<CmpValues> {
         cmp_values(&Operands::Integers {
             left,
             right,
@@ -655,20 +674,39 @@ mod tests {
 
     #[test]
     fn compared_integers_are_as_wide_as_the_larger_needs() {
-        assert_eq!(integers(1, 255), CmpValues::U8((1, 255, true)));
-        assert_eq!(integers(1, 256), CmpValues::U16((1, 256, true)));
-        assert_eq!(integers(1, 70_000), CmpValues::U32((1, 70_000, true)));
-        assert_eq!(integers(1, 1 << 40), CmpValues::U64((1, 1 << 40, true)));
+        assert_eq!(integers(1, 255), Some(CmpValues::U8((1, 255, true))));
+        assert_eq!(integers(1, 256), Some(CmpValues::U16((1, 256, true))));
+        assert_eq!(integers(1, 70_000), Some(CmpValues::U32((1, 70_000, true))));
+        assert_eq!(
+            integers(1, 1 << 40),
+            Some(CmpValues::U64((1, 1 << 40, true)))
+        );
+    }
+
+    fn bytes(left: &[u8], right: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+        match cmp_values(&Operands::Bytes(left.to_vec(), right.to_vec()))? {
+            CmpValues::Bytes((left, right)) => {
+                Some((left.to_slice().to_vec(), right.to_slice().to_vec()))
+            }
+            values => panic!("converted to {values:?}"),
+        }
     }
 
     #[test]
     fn compared_bytes_are_cut_to_32() {
-        let CmpValues::Bytes((left, right)) =
-            cmp_values(&Operands::Bytes(vec![b'a'; 40], b"short".to_vec()))
-        else {
-            panic!("not converted to bytes");
-        };
-        assert_eq!(left.to_slice(), &[b'a'; 32]);
-        assert_eq!(right.to_slice(), b"short");
+        assert_eq!(
+            bytes(&[b'a'; 40], b"short"),
+            Some((vec![b'a'; 32], b"short".to_vec()))
+        );
+    }
+
+    #[test]
+    fn compared_bytes_drop_what_both_share() {
+        assert_eq!(
+            bytes(b"type", b"tpye"),
+            Some((b"yp".to_vec(), b"py".to_vec()))
+        );
+        assert_eq!(bytes(b"same", b"same"), None, "nothing to replace");
+        assert_eq!(bytes(b"MAGIC", b"MAG"), None, "nothing to overwrite");
     }
 }
