@@ -1,25 +1,25 @@
 //! The LibAFL driver.
 //!
 //! LibAFL hands out one input at a time and the caller runs it,
-//! and each round runs fuzzbench's stages on one corpus entry.
+//! and each round follows AFL++'s stages on one corpus entry.
 //!
-//! Ref: <https://github.com/AFLplusplus/LibAFL/blob/0.16.1/fuzzers/inprocess/fuzzbench/src/lib.rs>
+//! Ref: <https://github.com/AFLplusplus/AFLplusplus/blob/stable/docs/afl-fuzz_approach.md>
 
+mod calibration;
 mod mutational;
 
 use std::{
     collections::VecDeque,
     sync::atomic::{AtomicU8, Ordering::Relaxed},
-    time::{Duration, Instant},
 };
 
 use libafl::{
     HasMetadata, HasNamedMetadata, StdFuzzer,
-    corpus::{Corpus, CorpusId, InMemoryCorpus, SchedulerTestcaseMetadata},
+    corpus::{Corpus, CorpusId, InMemoryCorpus},
     events::NopEventManager,
     executors::ExitKind,
     feedback_or_fast,
-    feedbacks::{CrashFeedback, MapFeedbackMetadata, MaxMapFeedback, TimeoutFeedback},
+    feedbacks::{CrashFeedback, MaxMapFeedback, TimeoutFeedback},
     fuzzer::{ExecuteInputResult, ExecutionProcessor, HasScheduler},
     inputs::{BytesInput, HasTargetBytes},
     mutators::{
@@ -31,7 +31,7 @@ use libafl::{
     },
     schedulers::{
         IndexesLenTimeMinimizerScheduler, Scheduler, StdWeightedScheduler,
-        powersched::{PowerSchedule, SchedulerMetadata},
+        powersched::PowerSchedule,
     },
     state::{HasCorpus, HasExecutions, HasMaxSize, HasRand, HasSolutions, StdState},
 };
@@ -41,6 +41,7 @@ use libafl_bolts::{
     tuples::{Merge, tuple_list},
 };
 
+use self::calibration::CalibrationStage;
 use self::mutational::{Iterations, MutationalStage};
 use crate::cmplog::{self, Operands};
 use crate::fuzzer::{Config, Driver, Error, Outcome, Stats, Verdict};
@@ -151,27 +152,6 @@ enum Round {
 /// The coverage map's name, which its feedback's metadata is stored under.
 const MAP_NAME: &str = "coverage";
 
-/// Calibration runs of an entry at first, and at most (LibAFL's `CAL_STAGE_START` and `CAL_STAGE_MAX`).
-pub(crate) const CALIBRATION_RUNS: usize = 4;
-const MAX_CALIBRATION_RUNS: usize = 8;
-
-/// An entry's calibration so far.
-#[derive(Debug, Default)]
-struct Calibration {
-    /// Runs to do. Grows by 2 per run, up to [`MAX_CALIBRATION_RUNS`].
-    runs: usize,
-    /// Runs reported.
-    done: usize,
-    /// When the pending run was handed out.
-    started: Option<Instant>,
-    /// Time from hand-out to report, summed over the runs.
-    total: Duration,
-    /// The first run's coverage map.
-    first: Vec<u8>,
-    /// Whether a later run's coverage differed from the first's.
-    unstable: bool,
-}
-
 /// A scheduler whose entry weights can be rebuilt.
 trait RefreshWeights<S> {
     /// Rebuild the weights from each entry's current data.
@@ -213,7 +193,7 @@ struct LibAflDriver<Z, S, EM, OT, HM, IM> {
     /// The coverage map.
     map: &'static [AtomicU8],
     /// The current entry's calibration.
-    calibration: Calibration,
+    calibration: CalibrationStage,
     /// Number of comparison sites.
     cmp_sites: usize,
     /// Seeds not yet run. `next` hands out the front one, `report` pops it once done.
@@ -389,10 +369,7 @@ where
                     let id = self.fuzzer.scheduler_mut().next(&mut self.state)?;
                     // An entry is calibrated the first time it's picked.
                     if self.state.corpus().get(id)?.borrow().scheduled_count() == 0 {
-                        self.calibration = Calibration {
-                            runs: CALIBRATION_RUNS,
-                            ..Calibration::default()
-                        };
+                        self.calibration.start();
                         self.round = Round::Calibrate(id);
                     } else {
                         self.start_trace(id)?;
@@ -400,7 +377,7 @@ where
                 }
                 Round::Calibrate(id) => {
                     let input = self.state.corpus().cloned_input_for_id(id)?;
-                    self.calibration.started = Some(Instant::now());
+                    self.calibration.handed_out();
                     return Ok(input);
                 }
                 Round::Trace(id) => {
@@ -421,94 +398,16 @@ where
 
     /// Record a calibration run of entry `id`, and move on after the last.
     fn calibrate(&mut self, id: CorpusId, exit_kind: ExitKind) -> Result<(), Error> {
-        let calibration = &mut self.calibration;
-        if let Some(started) = calibration.started.take() {
-            calibration.total += started.elapsed();
-        }
         let map: Vec<u8> = self.map.iter().map(|count| count.load(Relaxed)).collect();
-
-        if calibration.done == 0 {
-            calibration.first = map.clone();
-        } else if exit_kind != ExitKind::Timeout {
-            // Coverage that varies between runs of the same input is never new coverage again.
-            let history = self
-                .state
-                .named_metadata_map_mut()
-                .get_mut::<MapFeedbackMetadata<u8>>(MAP_NAME)
-                .expect("MaxMapFeedback adds its metadata when the state is created");
-            if history.history_map.len() < map.len() {
-                history.history_map.resize(map.len(), 0);
-            }
-            for (first, (current, seen)) in calibration
-                .first
-                .iter()
-                .zip(map.iter().zip(history.history_map.iter_mut()))
-            {
-                if first != current && *seen != u8::MAX {
-                    history.num_covered_map_indexes += usize::from(*seen == 0);
-                    *seen = u8::MAX;
-                    calibration.unstable = true;
-                }
-            }
-            if calibration.unstable && calibration.runs < MAX_CALIBRATION_RUNS {
-                calibration.runs += 2;
-            }
-        }
-
-        calibration.done += 1;
-        if calibration.done < calibration.runs {
+        if !self.calibration.report(&mut self.state, &map, exit_kind) {
             return Ok(());
         }
-        self.record_calibration(id, &map)?;
-        self.start_trace(id)
-    }
-
-    /// Record entry `id`'s run time and coverage for the power schedule, if one is in use.
-    fn record_calibration(&mut self, id: CorpusId, map: &[u8]) -> Result<(), Error> {
-        if !self.state.has_metadata::<SchedulerMetadata>() {
-            return Ok(());
-        }
-        let bitmap_size = map.iter().filter(|&&count| count > 0).count() as u64;
-        if bitmap_size < 1 {
-            return Err(libafl::Error::invalid_corpus(
-                "This testcase does not trigger any edges. Check your instrumentation!",
-            )
-            .into());
-        }
-        let Calibration { runs, total, .. } = self.calibration;
-
-        let scheduler = self.state.metadata_mut::<SchedulerMetadata>()?;
-        let handicap = scheduler.queue_cycles();
-        scheduler.set_exec_time(scheduler.exec_time() + total);
-        scheduler.set_cycles(scheduler.cycles() + runs as u64);
-        scheduler.set_bitmap_size(scheduler.bitmap_size() + bitmap_size);
-        scheduler.set_bitmap_size_log(scheduler.bitmap_size_log() + (bitmap_size as f64).log2());
-        scheduler.set_bitmap_entries(scheduler.bitmap_entries() + 1);
-
-        let corpus = self.state.corpus();
-        let mut testcase = corpus.get(id)?.borrow_mut();
-        testcase.set_exec_time(total / runs as u32);
-        if !testcase.has_metadata::<SchedulerTestcaseMetadata>() {
-            let depth = match testcase.parent_id() {
-                Some(parent) => corpus
-                    .get(parent)?
-                    .borrow()
-                    .metadata::<SchedulerTestcaseMetadata>()
-                    .map_or(0, |parent| parent.depth() + 1),
-                None => 0,
-            };
-            testcase.add_metadata(SchedulerTestcaseMetadata::new(depth));
-        }
-        let metadata = testcase.metadata_mut::<SchedulerTestcaseMetadata>()?;
-        metadata.set_cycle_and_time((total, runs));
-        metadata.set_bitmap_size(bitmap_size);
-        metadata.set_handicap(handicap);
-        drop(testcase);
+        self.calibration.finish(&mut self.state, id, &map)?;
 
         // NOTE: The scheduler only rebuilds its weights when an entry is added, which is before the entry is
         // calibrated, so it would keep a placeholder weight until the next one. Hence, we rebuild them now.
         self.fuzzer.scheduler().refresh_weights(&mut self.state)?;
-        Ok(())
+        self.start_trace(id)
     }
 
     /// Start the trace run on corpus entry `id`, or havoc when there are no comparisons to trace.
@@ -605,7 +504,7 @@ pub(crate) fn build(
         power,
         i2s,
         map: counters,
-        calibration: Calibration::default(),
+        calibration: CalibrationStage::default(),
         cmp_sites: config.cmp_sites,
         seeds,
         pending: None,
@@ -620,6 +519,9 @@ mod tests {
     use super::*;
     use crate::coverage;
     use crate::test::support::lock_map;
+
+    /// Runs of a fresh entry's calibration, as `calibration.rs` sets them.
+    const CALIBRATION_RUNS: usize = 4;
 
     fn config() -> Config {
         Config {
@@ -752,9 +654,8 @@ mod tests {
         }
     }
 
-    /// The number of times the only seed, `seed`, is calibrated, its second
-    /// calibration run hitting probe 1 as well if `varies`.
-    fn calibration_runs(driver: &mut Box<dyn Driver>, seed: &[u8], varies: bool) -> usize {
+    /// The number of times the only seed, `seed`, is calibrated.
+    fn calibration_runs(driver: &mut Box<dyn Driver>, seed: &[u8]) -> usize {
         run_reaching(driver, &[0]);
         let mut runs = 0;
         loop {
@@ -763,9 +664,6 @@ mod tests {
                 return runs;
             }
             coverage::hit(0);
-            if varies && runs == 1 {
-                coverage::hit(1);
-            }
             assert_eq!(driver.report(Outcome::Ok).unwrap(), Verdict::None);
             runs += 1;
         }
@@ -776,11 +674,7 @@ mod tests {
         let _lock = lock_map();
         let mut driver = seeded(&[b"a seed long enough for havoc to change it"]);
         assert_eq!(
-            calibration_runs(
-                &mut driver,
-                b"a seed long enough for havoc to change it",
-                false
-            ),
+            calibration_runs(&mut driver, b"a seed long enough for havoc to change it"),
             CALIBRATION_RUNS
         );
     }
@@ -800,43 +694,6 @@ mod tests {
             (b"AAAA".to_vec(), Verdict::Solution)
         );
         assert_eq!(driver.stats().solutions, 2);
-    }
-
-    #[test]
-    fn varying_coverage_extends_calibration() {
-        let _lock = lock_map();
-        let mut driver = seeded(&[b"a seed long enough for havoc to change it"]);
-        assert_eq!(
-            calibration_runs(
-                &mut driver,
-                b"a seed long enough for havoc to change it",
-                true
-            ),
-            MAX_CALIBRATION_RUNS
-        );
-    }
-
-    #[test]
-    fn coverage_that_varied_while_calibrating_is_never_new() {
-        let _lock = lock_map();
-        let mut driver = seeded(&[b"a seed long enough for havoc to change it"]);
-        calibration_runs(
-            &mut driver,
-            b"a seed long enough for havoc to change it",
-            true,
-        );
-        driver.report(Outcome::Ok).unwrap();
-
-        assert_eq!(
-            run_reaching(&mut driver, &[0, 1]),
-            Verdict::None,
-            "probe 1 is unstable"
-        );
-        assert_eq!(
-            run_reaching(&mut driver, &[0, 2]),
-            Verdict::Corpus,
-            "probe 2 is new"
-        );
     }
 
     /// Run one input that hits each of `probes` once. Returns its verdict.
