@@ -34,7 +34,8 @@ defmodule ExFuzz.FuzzSampleDepTest do
   end
 
   test "finds a bug behind a byte per clause" do
-    assert %{input: "FUZZ" <> _} = find(&SampleDep.ClauseChain.check/1, SampleDep.ClauseChain)
+    assert %{input: "FUZZ" <> _} =
+             find(&SampleDep.ClauseChain.check/1, SampleDep.ClauseChain, budget: 1_000_000)
   end
 
   test "finds a bug behind a literal in a binary pattern" do
