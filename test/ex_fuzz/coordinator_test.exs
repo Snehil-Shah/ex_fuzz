@@ -36,7 +36,7 @@ defmodule ExFuzz.CoordinatorTest do
   defp await(task), do: Task.await(task, 30_000)
 
   test "fuzzes the fuzz target, which fails in ExUnit with the input" do
-    original = SampleDep.ClauseChain.module_info(:md5)
+    original = SampleDep.Magic.module_info(:md5)
 
     {input, output} =
       with_node_io(fn ->
@@ -44,7 +44,7 @@ defmodule ExFuzz.CoordinatorTest do
 
         assert_receive {:ex_fuzz, :solution,
                         %{
-                          input: "FUZZ" <> _ = input,
+                          input: "MAGIC" <> _ = input,
                           outcome: {:crash, :error, %RuntimeError{}, _}
                         }},
                        30_000
@@ -54,7 +54,7 @@ defmodule ExFuzz.CoordinatorTest do
       end)
 
     assert output =~ "1) fuzz finds the planted bug (ExFuzz.Fixtures.FuzzTest)"
-    assert output =~ ~r/\*\* \(ExFuzz.Error\) got RuntimeError \(planted\)\n\s+input: /
+    assert output =~ ~r/\*\* \(ExFuzz.Error\) got RuntimeError \(magic\)\n\s+input: /
     assert output =~ "input: #{inspect(input)}\n"
 
     # Saved to the test's corpus.
@@ -64,25 +64,25 @@ defmodule ExFuzz.CoordinatorTest do
     assert output =~
              "rerun: mix test #{@fixture}:#{line(~s(fuzz "finds the planted bug"))}\n"
 
-    assert SampleDep.ClauseChain.module_info(:md5) == original,
+    assert SampleDep.Magic.module_info(:md5) == original,
            "instrumented only in the worker node"
   end
 
   test "saves inputs that reach new coverage to the cache" do
     # Far too short to find the bug, long enough to reach new coverage.
     with_node_io(fn ->
-      task = coordinate_at(~s(fuzz "finds the planted bug"), max_execs: 2_000)
+      task = coordinate_at(~s(fuzz "reaches new coverage"), max_execs: 2_000)
       assert {:done, %{engine: %{solutions: 0}}} = await(task)
     end)
 
-    cached = Corpus.load_cache(Fixtures.FuzzTest, :"fuzz finds the planted bug")
+    cached = Corpus.load_cache(Fixtures.FuzzTest, :"fuzz reaches new coverage")
     assert cached != []
 
     # The cached inputs and the fixture's own seed, run as seeds.
     seeds = length(cached) + 1
 
     with_node_io(fn ->
-      task = coordinate_at(~s(fuzz "finds the planted bug"), max_execs: seeds)
+      task = coordinate_at(~s(fuzz "reaches new coverage"), max_execs: seeds)
       assert {:done, %{engine: %{corpus: corpus}}} = await(task)
       assert corpus in 2..seeds, "cached inputs reach coverage the fixture's seed doesn't"
     end)

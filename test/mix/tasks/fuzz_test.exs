@@ -56,7 +56,7 @@ defmodule Mix.Tasks.FuzzTest do
 
     assert exit == {:shutdown, 1}
     assert_received {:mix_shell, :error, ["fuzz: input failed the test after " <> _]}
-    assert output =~ ~r/got RuntimeError \(planted\)\n\s+input: /
+    assert output =~ ~r/got RuntimeError \(magic\)\n\s+input: /
   end
 
   test "a failing input is saved, and the rerun command fails on it every time" do
@@ -73,7 +73,7 @@ defmodule Mix.Tasks.FuzzTest do
     for _ <- 1..2 do
       {output, status} = System.cmd("mix", args, stderr_to_stdout: true)
       assert status == 2
-      assert output =~ ~r/got RuntimeError \(planted\)\n/
+      assert output =~ ~r/got RuntimeError \(magic\)\n/
       assert output =~ "seed:  #{input}\n"
       assert output =~ "file:  #{path}\n"
     end

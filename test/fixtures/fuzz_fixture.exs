@@ -3,6 +3,10 @@ defmodule ExFuzz.Fixtures.FuzzTest do
   use ExFuzz
 
   fuzz "finds the planted bug", data <- binary(), seeds: ["AAAA"] do
+    SampleDep.Magic.check(data)
+  end
+
+  fuzz "reaches new coverage", data <- binary(), seeds: ["AAAA"] do
     SampleDep.ClauseChain.check(data)
   end
 
