@@ -586,7 +586,7 @@ pub(crate) fn build(
 
     let scheduler = IndexesLenTimeMinimizerScheduler::new(
         &observer,
-        StdWeightedScheduler::with_schedule(&mut state, &observer, Some(PowerSchedule::fast())),
+        StdWeightedScheduler::with_schedule(&mut state, &observer, Some(PowerSchedule::explore())),
     );
     let fuzzer = StdFuzzer::new(scheduler, feedback, objective);
     let power = MutationalStage::new(
