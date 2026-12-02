@@ -37,8 +37,12 @@ fn counters() -> &'static [AtomicU8] {
 }
 
 /// Record a probe hit.
-pub(crate) fn hit(id: usize) {
-    let counter = &counters()[id];
+pub(crate) fn hit(id: usize) -> bool {
+    let map = MAP.load(Acquire);
+    // SAFETY: MAP is either null or points to a leaked `Map`, which is never freed.
+    let Some(counter) = unsafe { map.as_ref() }.and_then(|map| map.counters.get(id)) else {
+        return false;
+    };
 
     // WARNING: This is intentionally not a thread-safe increment.
     // We lose a few counts, but we maintain perf under concurrency.
@@ -51,6 +55,7 @@ pub(crate) fn hit(id: usize) {
     let next = if count == u8::MAX { 1 } else { count + 1 };
 
     counter.store(next, Relaxed);
+    true
 }
 
 /// Number of counters.
@@ -110,10 +115,10 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
-    fn hit_outside_the_map_panics() {
-        let (_lock, _map) = fresh_map(16);
-        hit(16);
+    fn hit_outside_the_map_records_nothing() {
+        let (_lock, map) = fresh_map(16);
+        assert!(!hit(16));
+        assert!(map.iter().all(|c| c.load(Relaxed) == 0));
     }
 
     #[test]

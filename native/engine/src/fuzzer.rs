@@ -343,7 +343,6 @@ mod tests {
         let _engine = Engine::new(base(16, 4096)).unwrap();
         assert_eq!(coverage::get(15), 0, "the last probe is inside the map");
         assert_eq!(coverage::get(16), 0, "and the entry after it");
-        let out_of_range = std::panic::catch_unwind(|| coverage::hit(17));
-        assert!(out_of_range.is_err(), "the map ends after the entry");
+        assert!(!coverage::hit(17), "the map ends after the entry");
     }
 }

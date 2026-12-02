@@ -9,7 +9,7 @@ use crate::test::support::lock_map;
 fn planted_bug(input: &[u8], coverage: bool) -> Outcome {
     let hit = |id| {
         if coverage {
-            coverage::hit(id)
+            coverage::hit(id);
         }
     };
     hit(0);

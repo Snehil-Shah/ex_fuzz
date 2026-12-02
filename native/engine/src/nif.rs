@@ -5,6 +5,8 @@ use std::sync::{Mutex, MutexGuard};
 use crate::cmplog::{self, Operands};
 use crate::coverage;
 use crate::fuzzer::{Config, Engine, Outcome, Verdict};
+use rustler::codegen_runtime::{c_char, c_int, handle_nif_result};
+use rustler::sys::{ErlNifEnv, ErlNifTerm, enif_get_uint64, enif_make_badarg};
 use rustler::types::tuple::get_tuple;
 use rustler::{Atom, Binary, Encoder, Env, NewBinary, NifMap, NifResult, ResourceArc, Term};
 
@@ -127,12 +129,34 @@ fn raise(message: &str) -> rustler::Error {
 
 // Probes
 
-/// [`coverage::hit`], returning `:ok`. Instrumented code calls this at the start of every clause body.
-#[rustler::nif]
-fn coverage_hit(id: usize) -> Atom {
-    coverage::hit(id);
-    atoms::ok()
+// NOTE: Probes run in the hot path inside instrumented code, hence implemented as raw NIFs.
+
+/// Register `func` as the NIF `name`/`arity`.
+macro_rules! raw_nif {
+    ($name:literal, $arity:literal, $func:ident) => {
+        rustler::codegen_runtime::inventory::submit!(rustler::Nif {
+            name: concat!($name, "\0").as_ptr() as *const c_char,
+            arity: $arity,
+            flags: 0,
+            raw_func: $func,
+        });
+    };
 }
+
+/// [`coverage::hit`], returning `:ok`. Instrumented code calls this at the start of every clause body.
+unsafe extern "C" fn coverage_hit(
+    env: *mut ErlNifEnv,
+    _argc: c_int,
+    argv: *const ErlNifTerm,
+) -> ErlNifTerm {
+    let mut id: u64 = 0;
+    // SAFETY: the VM passes `argv` with the registered arity's terms.
+    if unsafe { enif_get_uint64(env, *argv, &mut id) } == 0 || !coverage::hit(id as usize) {
+        return unsafe { enif_make_badarg(env) };
+    }
+    atoms::ok().as_c_arg()
+}
+raw_nif!("coverage_hit", 1, coverage_hit);
 
 /// [`coverage::get`], as an integer.
 #[rustler::nif]
@@ -140,35 +164,76 @@ fn coverage_get(id: usize) -> u8 {
     coverage::get(id)
 }
 
-/// [`cmplog::log`], returning `:ok`. Instrumented code calls this at each comparison of two runtime values.
-#[rustler::nif]
-fn cmp_pair(site: usize, left: Term, right: Term) -> Atom {
-    if cmplog::enabled() {
-        log_pair(site, left, right, false);
+/// [`cmplog::log`], returning `:ok`.
+unsafe fn cmp_probe(
+    env: *mut ErlNifEnv,
+    argc: c_int,
+    argv: *const ErlNifTerm,
+    log: for<'a> fn(&[Term<'a>]) -> NifResult<()>,
+) -> ErlNifTerm {
+    if !cmplog::enabled() {
+        return atoms::ok().as_c_arg();
     }
-    atoms::ok()
+    let lifetime = ();
+    // SAFETY: the VM passes a live `env` and `argc` terms, as to any NIF.
+    let env = unsafe { Env::new(&lifetime, env) };
+    let args: Vec<Term> = unsafe { std::slice::from_raw_parts(argv, argc as usize) }
+        .iter()
+        .map(|&term| unsafe { Term::new(env, term) })
+        .collect();
+    let result = std::panic::catch_unwind(move || log(&args).map(|()| atoms::ok()));
+    unsafe { handle_nif_result(result, env).apply(env) }
 }
 
-/// [`cmplog::log`], returning `:ok`. Instrumented code calls this at each comparison with a constant.
-#[rustler::nif]
-fn cmp_const(site: usize, constant: Term, value: Term) -> Atom {
-    if cmplog::enabled() {
-        log_pair(site, constant, value, true);
+/// [`cmplog::log`], returning `:ok`. Instrumented code calls this at each comparison of two runtime values.
+unsafe extern "C" fn cmp_pair(
+    env: *mut ErlNifEnv,
+    argc: c_int,
+    argv: *const ErlNifTerm,
+) -> ErlNifTerm {
+    unsafe {
+        cmp_probe(env, argc, argv, |args| {
+            log_pair(args[0].decode()?, args[1], args[2], false);
+            Ok(())
+        })
     }
-    atoms::ok()
 }
+raw_nif!("cmp_pair", 3, cmp_pair);
+
+/// [`cmplog::log`], returning `:ok`. Instrumented code calls this at each comparison with a constant.
+unsafe extern "C" fn cmp_const(
+    env: *mut ErlNifEnv,
+    argc: c_int,
+    argv: *const ErlNifTerm,
+) -> ErlNifTerm {
+    unsafe {
+        cmp_probe(env, argc, argv, |args| {
+            log_pair(args[0].decode()?, args[1], args[2], true);
+            Ok(())
+        })
+    }
+}
+raw_nif!("cmp_const", 3, cmp_const);
 
 /// [`cmplog::log`] of the values at paths `left` and `right` in `term`, returning `:ok`.
 /// Instrumented code calls this where patterns or guards compare two variables.
-#[rustler::nif]
-fn cmp_paths<'a>(site: usize, term: Term<'a>, left: Term<'a>, right: Term<'a>) -> Atom {
-    if cmplog::enabled()
-        && let (Some(left_value), Some(right_value)) = (at_path(term, left), at_path(term, right))
-    {
-        log_pair(site, left_value, right_value, false);
+unsafe extern "C" fn cmp_paths(
+    env: *mut ErlNifEnv,
+    argc: c_int,
+    argv: *const ErlNifTerm,
+) -> ErlNifTerm {
+    unsafe {
+        cmp_probe(env, argc, argv, |args| {
+            if let (Some(left), Some(right)) =
+                (at_path(args[1], args[2]), at_path(args[1], args[3]))
+            {
+                log_pair(args[0].decode()?, left, right, false);
+            }
+            Ok(())
+        })
     }
-    atoms::ok()
 }
+raw_nif!("cmp_paths", 4, cmp_paths);
 
 /// Logs `left` against `right`.
 fn log_pair(site: usize, left: Term, right: Term, left_is_const: bool) {
@@ -198,26 +263,32 @@ fn log_pair(site: usize, left: Term, right: Term, left_is_const: bool) {
 /// [`cmplog::log`] for each entry, returning `:ok`. An entry `{path, literal}` compares a literal with the
 /// whole term at `path` in `term`, and `{path, offset, literal}` with the bytes at `offset`.
 /// Instrumented code calls this where patterns, guards, calls and map lookups compare with literals.
-#[rustler::nif]
-fn cmp_expected<'a>(first_site: usize, term: Term<'a>, literals: Term<'a>) -> Atom {
-    if !cmplog::enabled() {
-        return atoms::ok();
+unsafe extern "C" fn cmp_expected(
+    env: *mut ErlNifEnv,
+    argc: c_int,
+    argv: *const ErlNifTerm,
+) -> ErlNifTerm {
+    unsafe {
+        cmp_probe(env, argc, argv, |args| {
+            let first_site: usize = args[0].decode()?;
+            let Ok(literals) = args[2].into_list_iterator() else {
+                return Ok(());
+            };
+            for (i, entry) in literals.enumerate() {
+                let (path, offset, literal) = match get_tuple(entry).as_deref() {
+                    Ok([path, literal]) => (*path, None, *literal),
+                    Ok([path, offset, literal]) => (*path, offset.decode::<i64>().ok(), *literal),
+                    _ => continue,
+                };
+                if let Some(found) = at_path(args[1], path) {
+                    log_expected(first_site + i, found, offset, literal);
+                }
+            }
+            Ok(())
+        })
     }
-    let Ok(literals) = literals.into_list_iterator() else {
-        return atoms::ok();
-    };
-    for (i, entry) in literals.enumerate() {
-        let (path, offset, literal) = match get_tuple(entry).as_deref() {
-            Ok([path, literal]) => (*path, None, *literal),
-            Ok([path, offset, literal]) => (*path, offset.decode::<i64>().ok(), *literal),
-            _ => continue,
-        };
-        if let Some(found) = at_path(term, path) {
-            log_expected(first_site + i, found, offset, literal);
-        }
-    }
-    atoms::ok()
 }
+raw_nif!("cmp_expected", 3, cmp_expected);
 
 /// The term at `path` in `term`.
 fn at_path<'a>(term: Term<'a>, path: Term<'a>) -> Option<Term<'a>> {
