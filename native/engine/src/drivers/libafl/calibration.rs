@@ -9,7 +9,6 @@ use libafl::{
     corpus::{Corpus, CorpusId, SchedulerTestcaseMetadata},
     executors::ExitKind,
     feedbacks::MapFeedbackMetadata,
-    inputs::BytesInput,
     schedulers::powersched::SchedulerMetadata,
     state::HasCorpus,
 };
@@ -93,9 +92,9 @@ impl CalibrationStage {
     }
 
     /// Record entry `id`'s run time and coverage `map` for the power schedule.
-    pub(super) fn finish<S>(&self, state: &mut S, id: CorpusId, map: &[u8]) -> Result<(), Error>
+    pub(super) fn finish<I, S>(&self, state: &mut S, id: CorpusId, map: &[u8]) -> Result<(), Error>
     where
-        S: HasCorpus<BytesInput> + HasMetadata,
+        S: HasCorpus<I> + HasMetadata,
     {
         if !state.has_metadata::<SchedulerMetadata>() {
             return Ok(());
@@ -143,6 +142,7 @@ impl CalibrationStage {
 mod tests {
     use libafl::{
         corpus::{InMemoryCorpus, Testcase},
+        inputs::BytesInput,
         schedulers::powersched::PowerSchedule,
         state::StdState,
     };

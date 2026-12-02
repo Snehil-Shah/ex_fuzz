@@ -26,7 +26,7 @@ fn planted_bug(input: &[u8], coverage: bool) -> Outcome {
 /// Returns the input that triggered the objective.
 fn fuzz(engine: &mut Engine, budget: u64, target: impl Fn(&[u8]) -> Outcome) -> Option<Vec<u8>> {
     for _ in 0..budget {
-        let input = engine.next().unwrap();
+        let input = engine.next().unwrap().remove(0);
         if engine.report(target(&input)).unwrap() == Verdict::Solution {
             return Some(input);
         }
@@ -40,7 +40,7 @@ fn config() -> Config {
         coverage_probes: 8,
         cmp_sites: 0,
         tokens: Vec::new(),
-        seeds: vec![b"AAAA".to_vec()],
+        seeds: vec![vec![b"AAAA".to_vec()]],
         max_input_len: 4096,
         rng_seed: Some(42),
     }
@@ -95,7 +95,7 @@ fn finds_bug_behind_a_logged_comparison() {
     let _lock = lock_map();
     let mut engine = Engine::new(Config {
         cmp_sites: 1,
-        seeds: vec![b"AAAAAAAA".to_vec()],
+        seeds: vec![vec![b"AAAAAAAA".to_vec()]],
         ..config()
     })
     .unwrap();
@@ -119,7 +119,7 @@ fn finds_bug_behind_a_logged_integer_comparison() {
     let _lock = lock_map();
     let mut engine = Engine::new(Config {
         cmp_sites: 1,
-        seeds: vec![b"ABCDEFGH".to_vec()],
+        seeds: vec![vec![b"ABCDEFGH".to_vec()]],
         ..config()
     })
     .unwrap();

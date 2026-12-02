@@ -9,7 +9,7 @@ defmodule ExFuzz.Runner do
 
   @default_refresh_interval 1_000
 
-  @type solution :: %{input: binary(), outcome: Executor.outcome()}
+  @type solution :: %{input: [binary()], outcome: Executor.outcome()}
   @type stats :: %{engine: Engine.stats(), elapsed_ms: non_neg_integer()}
   @type result :: {:done, stats()} | {:solution, solution(), stats()}
   @type budget :: {:max_execs, non_neg_integer()} | {:max_time, non_neg_integer()}

@@ -6,11 +6,11 @@ defmodule ExFuzz.Engine do
   # WARNING: There can be only one engine per VM at a time as the coverage map is shared per OS process.
   # New engine replaces the older one. That means only one target can be fuzzed at a time per VM.
 
-  # Protocol: the caller runs each input between two calls, in this order:
+  # Protocol: the caller runs inputs between two calls, in this order:
   #
-  #   1. `next/1` hands out an input, which is then pending.
-  #   2. The caller runs it.
-  #   3. `report/2` scores the pending input's outcome.
+  #   1. `next/1` hands out inputs, which are then pending.
+  #   2. The caller runs them.
+  #   3. `report/2` scores the pending inputs' outcome.
   #
   # A call out of this order raises.
 
@@ -43,15 +43,15 @@ defmodule ExFuzz.Engine do
     * `:coverage_probes` - the number of coverage probes. At least 1.
     * `:cmp_sites` - the number of comparison sites.
     * `:tokens` - a dictionary of byte strings that mutations insert into inputs.
-    * `:seeds` - the initial corpus. If empty, the engine starts from a single empty input.
-    * `:max_input_len` - the upper bound on generated input length, in bytes. At least 1.
+    * `:seeds` - the initial corpus. At least 1.
+    * `:max_input_len` - the upper bound on each generated input's length, in bytes. At least 1.
     * `:rng_seed` - seeds the random number generator, for reproducible runs. `nil` seeds from the clock.
   """
   @type opts :: %{
           coverage_probes: pos_integer(),
           cmp_sites: non_neg_integer(),
           tokens: [binary()],
-          seeds: [binary()],
+          seeds: [[binary(), ...], ...],
           max_input_len: pos_integer(),
           rng_seed: non_neg_integer() | nil
         }
@@ -76,14 +76,14 @@ defmodule ExFuzz.Engine do
   def new(_opts), do: :erlang.nif_error(:nif_not_loaded)
 
   @doc """
-  Hands out the next input to run. It stays pending until `report/2`.
+  Hands out the next inputs to run. They stay pending until `report/2`.
 
   The coverage map is reset just before this returns, so run the input right away.
   """
-  @spec next(engine()) :: binary()
+  @spec next(engine()) :: [binary()]
   def next(_engine), do: :erlang.nif_error(:nif_not_loaded)
 
-  @doc "Reports the pending input's outcome and returns the verdict on it."
+  @doc "Reports the pending inputs' outcome and returns the verdict on them."
   @spec report(engine(), outcome()) :: verdict()
   def report(_engine, _outcome), do: :erlang.nif_error(:nif_not_loaded)
 

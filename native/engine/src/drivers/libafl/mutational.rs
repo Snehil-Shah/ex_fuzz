@@ -5,7 +5,6 @@
 use libafl::{
     HasMetadata,
     corpus::{Corpus, CorpusId},
-    inputs::BytesInput,
     mutators::{MutationResult, Mutator},
     schedulers::{TestcaseScore, testcase_score::CorpusPowerTestcaseScore},
     stages::mutational::DEFAULT_MUTATIONAL_MAX_ITERATIONS,
@@ -43,9 +42,9 @@ impl<M> MutationalStage<M> {
     }
 
     /// Start mutating corpus entry `id`.
-    pub(super) fn start<S>(&mut self, state: &mut S, id: CorpusId) -> Result<(), Error>
+    pub(super) fn start<I, S>(&mut self, state: &mut S, id: CorpusId) -> Result<(), Error>
     where
-        S: HasCorpus<BytesInput> + HasMetadata + HasRand,
+        S: HasCorpus<I> + HasMetadata + HasRand,
     {
         let iterations = match self.iterations {
             Iterations::Random => {
@@ -63,10 +62,11 @@ impl<M> MutationalStage<M> {
     }
 
     /// The next mutation of the entry, or `None` once they're all done.
-    pub(super) fn next<S>(&mut self, state: &mut S) -> Result<Option<BytesInput>, Error>
+    pub(super) fn next<I, S>(&mut self, state: &mut S) -> Result<Option<I>, Error>
     where
-        M: Mutator<BytesInput, S>,
-        S: HasCorpus<BytesInput>,
+        I: Clone,
+        M: Mutator<I, S>,
+        S: HasCorpus<I>,
     {
         while let Some((id, left)) = &mut self.current {
             if *left == 0 {
@@ -84,13 +84,13 @@ impl<M> MutationalStage<M> {
     }
 
     /// Tell the mutator what the run of the last mutation added to the corpus.
-    pub(super) fn post_exec<S>(
+    pub(super) fn post_exec<I, S>(
         &mut self,
         state: &mut S,
         added: Option<CorpusId>,
     ) -> Result<(), Error>
     where
-        M: Mutator<BytesInput, S>,
+        M: Mutator<I, S>,
     {
         self.mutator.post_exec(state, added)?;
         Ok(())
@@ -103,6 +103,7 @@ mod tests {
 
     use libafl::{
         corpus::{InMemoryCorpus, Testcase},
+        inputs::BytesInput,
         state::StdState,
     };
     use libafl_bolts::{Named, rands::StdRand};

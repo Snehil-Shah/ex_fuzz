@@ -26,7 +26,7 @@ struct EngineOpts<'a> {
     coverage_probes: usize,
     cmp_sites: usize,
     tokens: Vec<Binary<'a>>,
-    seeds: Vec<Binary<'a>>,
+    seeds: Vec<Vec<Binary<'a>>>,
     max_input_len: usize,
     rng_seed: Option<u64>,
 }
@@ -55,7 +55,7 @@ fn new(opts: EngineOpts) -> Result<ResourceArc<EngineResource>, String> {
         seeds: opts
             .seeds
             .iter()
-            .map(|seed| seed.as_slice().to_vec())
+            .map(|seed| seed.iter().map(|input| input.as_slice().to_vec()).collect())
             .collect(),
         max_input_len: opts.max_input_len,
         rng_seed: opts.rng_seed,
@@ -64,11 +64,11 @@ fn new(opts: EngineOpts) -> Result<ResourceArc<EngineResource>, String> {
     Ok(ResourceArc::new(EngineResource(Mutex::new(engine))))
 }
 
-/// [`Engine::next`], returning the input as a binary.
+/// [`Engine::next`], returning the inputs as binaries.
 #[rustler::nif]
-fn next<'a>(env: Env<'a>, engine: ResourceArc<EngineResource>) -> NifResult<Binary<'a>> {
+fn next<'a>(env: Env<'a>, engine: ResourceArc<EngineResource>) -> NifResult<Vec<Binary<'a>>> {
     let input = lock(&engine)?.next().map_err(|e| raise(&e.to_string()))?;
-    Ok(binary(env, &input))
+    Ok(input.iter().map(|input| binary(env, input)).collect())
 }
 
 /// [`Engine::report`], returning the verdict as an atom.

@@ -7,6 +7,7 @@
 
 mod calibration;
 mod mutational;
+mod penalty;
 
 use std::{
     collections::VecDeque,
@@ -19,9 +20,9 @@ use libafl::{
     events::NopEventManager,
     executors::ExitKind,
     feedback_or_fast,
-    feedbacks::{CrashFeedback, MaxMapFeedback, TimeoutFeedback},
+    feedbacks::{CrashFeedback, MapIndexesMetadata, MaxMapFeedback, TimeoutFeedback},
     fuzzer::{ExecuteInputResult, ExecutionProcessor, HasScheduler},
-    inputs::{BytesInput, HasTargetBytes},
+    inputs::{BytesInput, MultipartInput},
     mutators::{
         HavocScheduledMutator, I2SRandReplace, Mutator, Tokens, havoc_mutations, tokens_mutations,
     },
@@ -29,20 +30,18 @@ use libafl::{
         CanTrack, CmpMap, CmpValues, CmpValuesMetadata, CmplogBytes, HitcountsMapObserver,
         ObserversTuple, StdMapObserver,
     },
-    schedulers::{
-        IndexesLenTimeMinimizerScheduler, Scheduler, StdWeightedScheduler,
-        powersched::PowerSchedule,
-    },
+    schedulers::{MinimizerScheduler, Scheduler, StdWeightedScheduler, powersched::PowerSchedule},
     state::{HasCorpus, HasExecutions, HasMaxSize, HasRand, HasSolutions, StdState},
 };
 use libafl_bolts::{
-    Named, ToSlice, current_nanos,
+    Named, current_nanos,
     rands::StdRand,
     tuples::{Merge, tuple_list},
 };
 
 use self::calibration::CalibrationStage;
 use self::mutational::{Iterations, MutationalStage};
+use self::penalty::LenTimePenalty;
 use crate::cmplog::{self, Operands};
 use crate::fuzzer::{Config, Driver, Error, Outcome, Stats, Verdict};
 
@@ -152,6 +151,24 @@ enum Round {
 /// The coverage map's name, which its feedback's metadata is stored under.
 const MAP_NAME: &str = "coverage";
 
+/// A run's inputs, keyed by position.
+type Inputs = MultipartInput<BytesInput, usize>;
+
+/// `inputs` as [`Inputs`].
+fn to_inputs(inputs: Vec<Vec<u8>>) -> Inputs {
+    Inputs::new(
+        inputs
+            .into_iter()
+            .map(BytesInput::new)
+            .enumerate()
+            .collect(),
+    )
+}
+
+/// LibAFL's `IndexesLenTimeMinimizerScheduler`, with [`LenTimePenalty`].
+type IndexesLenTimeMinimizerScheduler<CS, O> =
+    MinimizerScheduler<CS, LenTimePenalty, Inputs, MapIndexesMetadata, O>;
+
 /// A scheduler whose entry weights can be rebuilt.
 trait RefreshWeights<S> {
     /// Rebuild the weights from each entry's current data.
@@ -159,11 +176,11 @@ trait RefreshWeights<S> {
 }
 
 impl<C, O, M, S> RefreshWeights<S>
-    for IndexesLenTimeMinimizerScheduler<StdWeightedScheduler<C, O>, BytesInput, M>
+    for IndexesLenTimeMinimizerScheduler<StdWeightedScheduler<C, O>, M>
 where
     C: Named,
     M: CanTrack,
-    S: HasCorpus<BytesInput> + HasMetadata,
+    S: HasCorpus<Inputs> + HasMetadata,
 {
     fn refresh_weights(&self, state: &mut S) -> Result<(), libafl::Error> {
         self.base().create_alias_table(state)
@@ -197,9 +214,9 @@ struct LibAflDriver<Z, S, EM, OT, HM, IM> {
     /// Number of comparison sites.
     cmp_sites: usize,
     /// Seeds not yet run. `next` hands out the front one, `report` pops it once done.
-    seeds: VecDeque<BytesInput>,
+    seeds: VecDeque<Inputs>,
     /// Input handed out by the last `next`, awaiting its outcome.
-    pending: Option<BytesInput>,
+    pending: Option<Inputs>,
     /// Where the current round is.
     round: Round,
 }
@@ -210,17 +227,17 @@ unsafe impl<Z, S, EM, OT, HM, IM> Send for LibAflDriver<Z, S, EM, OT, HM, IM> {}
 
 impl<Z, S, EM, OT, HM, IM> Driver for LibAflDriver<Z, S, EM, OT, HM, IM>
 where
-    Z: ExecutionProcessor<EM, BytesInput, OT, S> + HasScheduler<BytesInput, S>,
-    <Z as HasScheduler<BytesInput, S>>::Scheduler: RefreshWeights<S>,
-    HM: Mutator<BytesInput, S>,
-    IM: Mutator<BytesInput, S>,
-    S: HasCorpus<BytesInput>
-        + HasSolutions<BytesInput>
+    Z: ExecutionProcessor<EM, Inputs, OT, S> + HasScheduler<Inputs, S>,
+    <Z as HasScheduler<Inputs, S>>::Scheduler: RefreshWeights<S>,
+    HM: Mutator<Inputs, S>,
+    IM: Mutator<Inputs, S>,
+    S: HasCorpus<Inputs>
+        + HasSolutions<Inputs>
         + HasExecutions
         + HasMetadata
         + HasNamedMetadata
         + HasRand,
-    OT: ObserversTuple<BytesInput, S>,
+    OT: ObserversTuple<Inputs, S>,
 {
     /// Hand the finished run to LibAFL and work out what it did with the input.
     fn report(&mut self, outcome: Outcome) -> Result<Verdict, Error> {
@@ -276,14 +293,18 @@ where
     }
 
     /// Hand out the next seed, or the next input of the current round.
-    fn next(&mut self) -> Result<Vec<u8>, Error> {
+    fn next(&mut self) -> Result<Vec<Vec<u8>>, Error> {
         let input = match self.seeds.front() {
             Some(seed) => seed.clone(),
             None => self.next_input()?,
         };
-        let bytes = input.target_bytes().to_slice().to_vec();
+        let inputs = input
+            .parts()
+            .iter()
+            .map(|(_, part)| part.as_ref().clone())
+            .collect();
         self.pending = Some(input);
-        Ok(bytes)
+        Ok(inputs)
     }
 
     /// Read the counts from LibAFL's state.
@@ -302,24 +323,20 @@ where
 
 impl<Z, S, EM, OT, HM, IM> LibAflDriver<Z, S, EM, OT, HM, IM>
 where
-    OT: ObserversTuple<BytesInput, S>,
-    Z: ExecutionProcessor<EM, BytesInput, OT, S> + HasScheduler<BytesInput, S>,
-    <Z as HasScheduler<BytesInput, S>>::Scheduler: RefreshWeights<S>,
-    HM: Mutator<BytesInput, S>,
-    IM: Mutator<BytesInput, S>,
-    S: HasCorpus<BytesInput>
-        + HasSolutions<BytesInput>
+    OT: ObserversTuple<Inputs, S>,
+    Z: ExecutionProcessor<EM, Inputs, OT, S> + HasScheduler<Inputs, S>,
+    <Z as HasScheduler<Inputs, S>>::Scheduler: RefreshWeights<S>,
+    HM: Mutator<Inputs, S>,
+    IM: Mutator<Inputs, S>,
+    S: HasCorpus<Inputs>
+        + HasSolutions<Inputs>
         + HasExecutions
         + HasMetadata
         + HasNamedMetadata
         + HasRand,
 {
     /// Add a run's input to the corpus if it reached new coverage, or to the solutions if it failed.
-    fn evaluate(
-        &mut self,
-        input: &BytesInput,
-        exit_kind: ExitKind,
-    ) -> Result<Option<CorpusId>, Error> {
+    fn evaluate(&mut self, input: &Inputs, exit_kind: ExitKind) -> Result<Option<CorpusId>, Error> {
         // Count its path for the power schedule.
         self.fuzzer
             .scheduler_mut()
@@ -336,7 +353,7 @@ where
     }
 
     /// Judge a failed run against the objective.
-    fn judge_failure(&mut self, input: &BytesInput, exit_kind: ExitKind) -> Result<Verdict, Error> {
+    fn judge_failure(&mut self, input: &Inputs, exit_kind: ExitKind) -> Result<Verdict, Error> {
         if exit_kind == ExitKind::Ok {
             return Ok(Verdict::None);
         }
@@ -362,7 +379,7 @@ where
     }
 
     /// Get the next input of the current round, starting a new round when needed.
-    fn next_input(&mut self) -> Result<BytesInput, Error> {
+    fn next_input(&mut self) -> Result<Inputs, Error> {
         loop {
             match self.round {
                 Round::Idle => {
@@ -467,8 +484,8 @@ pub(crate) fn build(
     let rng = StdRand::with_seed(config.rng_seed.unwrap_or_else(current_nanos));
     let mut state = StdState::new(
         rng,
-        InMemoryCorpus::<BytesInput>::new(),
-        InMemoryCorpus::<BytesInput>::new(),
+        InMemoryCorpus::<Inputs>::new(),
+        InMemoryCorpus::<Inputs>::new(),
         &mut feedback,
         &mut objective,
     )?;
@@ -477,11 +494,7 @@ pub(crate) fn build(
         state.add_metadata(Tokens::from(config.tokens));
     }
 
-    let seeds: VecDeque<BytesInput> = if config.seeds.is_empty() {
-        VecDeque::from([BytesInput::new(Vec::new())])
-    } else {
-        config.seeds.into_iter().map(BytesInput::new).collect()
-    };
+    let seeds: VecDeque<Inputs> = config.seeds.into_iter().map(to_inputs).collect();
 
     let scheduler = IndexesLenTimeMinimizerScheduler::new(
         &observer,
@@ -515,6 +528,7 @@ pub(crate) fn build(
 #[cfg(test)]
 mod tests {
     use libafl::stages::mutational::DEFAULT_MUTATIONAL_MAX_ITERATIONS;
+    use libafl_bolts::ToSlice;
 
     use super::*;
     use crate::coverage;
@@ -528,14 +542,14 @@ mod tests {
             coverage_probes: 8,
             cmp_sites: 0,
             tokens: Vec::new(),
-            seeds: vec![b"AAAA".to_vec()],
+            seeds: vec![vec![b"AAAA".to_vec()]],
             max_input_len: 4096,
             rng_seed: Some(42),
         }
     }
 
     /// Hand out the next input with the map reset and the entry marked, as `Engine::next` does.
-    fn next(driver: &mut Box<dyn Driver>) -> Vec<u8> {
+    fn next(driver: &mut Box<dyn Driver>) -> Vec<Vec<u8>> {
         coverage::reset();
         coverage::hit(coverage::len() - 1);
         driver.next().unwrap()
@@ -573,14 +587,14 @@ mod tests {
         }
     }
 
-    /// A driver seeded with `seeds`.
+    /// A driver seeded with `seeds` of one input.
     fn seeded(seeds: &[&[u8]]) -> Box<dyn Driver> {
-        let seeds = seeds.iter().map(|seed| seed.to_vec()).collect();
+        let seeds = seeds.iter().map(|seed| vec![seed.to_vec()]).collect();
         build(Config { seeds, ..config() }, coverage::init(8)).unwrap()
     }
 
     /// Run one input that ends with `outcome`. Returns the input and its verdict.
-    fn run(driver: &mut Box<dyn Driver>, outcome: Outcome) -> (Vec<u8>, Verdict) {
+    fn run(driver: &mut Box<dyn Driver>, outcome: Outcome) -> (Vec<Vec<u8>>, Verdict) {
         let input = next(driver);
         (input, driver.report(outcome).unwrap())
     }
@@ -590,15 +604,36 @@ mod tests {
         let _lock = lock_map();
         let mut driver = seeded(&[b"one", b"two", b"three"]);
         for seed in [&b"one"[..], b"two", b"three"] {
-            assert_eq!(run(&mut driver, Outcome::Ok).0, seed);
+            assert_eq!(run(&mut driver, Outcome::Ok).0, [seed]);
         }
     }
 
     #[test]
-    fn starts_from_an_empty_input_without_seeds() {
+    fn hands_out_a_seeds_inputs_in_order() {
         let _lock = lock_map();
-        let mut driver = seeded(&[]);
-        assert_eq!(run(&mut driver, Outcome::Ok).0, b"");
+        let seeds = vec![vec![b"one".to_vec(), b"two".to_vec()]];
+        let mut driver = build(Config { seeds, ..config() }, coverage::init(8)).unwrap();
+        assert_eq!(run(&mut driver, Outcome::Ok).0, [b"one", b"two"]);
+    }
+
+    #[test]
+    fn mutations_keep_the_number_of_inputs_each_within_max_input_len() {
+        let _lock = lock_map();
+        let seeds = vec![vec![b"one".to_vec(), b"two".to_vec()]];
+        let mut driver = build(
+            Config {
+                seeds,
+                max_input_len: 16,
+                ..config()
+            },
+            coverage::init(8),
+        )
+        .unwrap();
+        for _ in 0..10 * DEFAULT_MUTATIONAL_MAX_ITERATIONS {
+            let (inputs, _verdict) = run(&mut driver, Outcome::Ok);
+            assert_eq!(inputs.len(), 2);
+            assert!(inputs.iter().all(|input| input.len() <= 16), "{inputs:?}");
+        }
     }
 
     #[test]
@@ -643,7 +678,10 @@ mod tests {
         assert_eq!(driver.stats().corpus, 2);
 
         let input = run(&mut driver, Outcome::Ok).0;
-        assert!(input == b"one" || input == b"two", "calibrating an entry");
+        assert!(
+            input == [b"one"] || input == [b"two"],
+            "calibrating an entry"
+        );
         assert_eq!(driver.stats().executions, 3);
     }
 
@@ -660,7 +698,7 @@ mod tests {
         let mut runs = 0;
         loop {
             let input = next(driver);
-            if input != seed {
+            if input != [seed] {
                 return runs;
             }
             coverage::hit(0);
@@ -687,11 +725,11 @@ mod tests {
 
         assert_eq!(
             run(&mut driver, Outcome::Crash),
-            (b"AAAA".to_vec(), Verdict::Solution)
+            (vec![b"AAAA".to_vec()], Verdict::Solution)
         );
         assert_eq!(
             run(&mut driver, Outcome::Timeout),
-            (b"AAAA".to_vec(), Verdict::Solution)
+            (vec![b"AAAA".to_vec()], Verdict::Solution)
         );
         assert_eq!(driver.stats().solutions, 2);
     }
@@ -714,7 +752,7 @@ mod tests {
         // Enough inputs for several rounds on the only entry. Havoc can also yield
         // the seed unchanged, but not as many times in a row as calibration.
         let unchanged: Vec<bool> = (0..10 * DEFAULT_MUTATIONAL_MAX_ITERATIONS)
-            .map(|_| run(&mut driver, Outcome::Ok).0 == seed)
+            .map(|_| run(&mut driver, Outcome::Ok).0 == [seed])
             .collect();
         let calibrations = unchanged
             .windows(CALIBRATION_RUNS)
@@ -764,23 +802,6 @@ mod tests {
     }
 
     #[test]
-    fn generated_inputs_respect_max_input_len() {
-        let _lock = lock_map();
-        let mut driver = build(
-            Config {
-                max_input_len: 16,
-                ..config()
-            },
-            coverage::init(8),
-        )
-        .unwrap();
-        for _ in 0..20_000 {
-            let (input, _verdict) = run(&mut driver, Outcome::Ok);
-            assert!(input.len() <= 16, "input of {} bytes", input.len());
-        }
-    }
-
-    #[test]
     fn a_round_traces_its_entry_after_calibration() {
         let _lock = lock_map();
         cmplog::init(1);
@@ -796,7 +817,7 @@ mod tests {
 
         assert_eq!(
             run(&mut driver, Outcome::Crash),
-            (b"AAAA".to_vec(), Verdict::Solution),
+            (vec![b"AAAA".to_vec()], Verdict::Solution),
             "the entry, unchanged, and a crash is a solution"
         );
         assert_eq!(driver.stats().solutions, 1);

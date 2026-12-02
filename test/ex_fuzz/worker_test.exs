@@ -30,10 +30,10 @@ defmodule ExFuzz.WorkerTest do
       Worker.run(
         Worker.encode_settings(settings),
         @context,
-        ["AAAA"],
+        [["AAAA"]],
         additional_modules,
         1_000,
-        target
+        fn [input] -> target.(input) end
       )
 
   test "fuzzes the target, then pushes the solution and :done, in order" do
@@ -41,7 +41,7 @@ defmodule ExFuzz.WorkerTest do
     settings = settings(max_time: 5_000)
 
     assert {:solution,
-            %{input: "FUZZ" <> _ = input, outcome: {:crash, :error, %RuntimeError{}, _}}, path} =
+            %{input: ["FUZZ" <> _] = input, outcome: {:crash, :error, %RuntimeError{}, _}}, path} =
              run(settings, &SampleDep.ClauseChain.check/1, [SampleDep.ClauseChain])
 
     assert {path, input} in Corpus.load(SomeTest, :"fuzz something"), "saved to the corpus"
@@ -49,7 +49,7 @@ defmodule ExFuzz.WorkerTest do
     origin = self()
     started = %{module: SomeTest, test: :"fuzz something"}
     assert_receive {:message, ^origin, {:ex_fuzz, :started, ^started}}
-    assert_receive {:message, ^origin, {:ex_fuzz, :solution, %{input: "FUZZ" <> _}}}
+    assert_receive {:message, ^origin, {:ex_fuzz, :solution, %{input: ["FUZZ" <> _]}}}
     assert_receive {:message, ^origin, {:ex_fuzz, :done, %{engine: %{solutions: 1}}}}
   end
 

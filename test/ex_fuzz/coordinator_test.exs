@@ -44,7 +44,7 @@ defmodule ExFuzz.CoordinatorTest do
 
         assert_receive {:ex_fuzz, :solution,
                         %{
-                          input: "MAGIC" <> _ = input,
+                          input: ["MAGIC" <> _ = input],
                           outcome: {:crash, :error, %RuntimeError{}, _}
                         }},
                        30_000
@@ -58,7 +58,7 @@ defmodule ExFuzz.CoordinatorTest do
     assert output =~ "input: #{inspect(input)}\n"
 
     # Saved to the test's corpus.
-    assert [{path, ^input}] = Corpus.load(Fixtures.FuzzTest, :"fuzz finds the planted bug")
+    assert [{path, [^input]}] = Corpus.load(Fixtures.FuzzTest, :"fuzz finds the planted bug")
     assert output =~ "file:  #{path}\n"
 
     assert output =~
@@ -66,6 +66,17 @@ defmodule ExFuzz.CoordinatorTest do
 
     assert SampleDep.Magic.module_info(:md5) == original,
            "instrumented only in the worker node"
+  end
+
+  test "fuzzing starts from the test's saved inputs" do
+    Corpus.save(Fixtures.FuzzTest, :"fuzz finds the planted bug", ["MAGIC"])
+
+    with_node_io(fn ->
+      # The fixture's seed, then the saved input.
+      task = coordinate_at(~s(fuzz "finds the planted bug"), max_execs: 2)
+      assert_receive {:ex_fuzz, :solution, %{input: ["MAGIC"]}}, 30_000
+      assert {:done, %{engine: %{executions: 2, solutions: 1}}} = await(task)
+    end)
   end
 
   test "saves inputs that reach new coverage to the cache" do

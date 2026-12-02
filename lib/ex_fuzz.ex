@@ -32,6 +32,10 @@ defmodule ExFuzz do
   # Worker environment settings. Defined by `ExFuzz.Coordinator` when dispatching fuzz workers.
   @worker_env "EX_FUZZ_WORKER"
 
+  # Inputs a fuzz test takes at most.
+  @max_inputs 8
+  @fuzz_arities for arity <- 3..(@max_inputs + 4), do: {:fuzz, arity}
+
   defmodule Error do
     @moduledoc "Raised when an input crashes or times out in a fuzz test."
     defexception [:message]
@@ -40,7 +44,7 @@ defmodule ExFuzz do
   @doc false
   defmacro __using__(_opts) do
     quote do
-      import ExFuzz, only: [fuzz: 3, fuzz: 4, fuzz: 5]
+      import ExFuzz, only: unquote(@fuzz_arities)
     end
   end
 
@@ -66,16 +70,24 @@ defmodule ExFuzz do
       $ mix fuzz test/jason_test.exs:"fuzz Jason never crashes"
   """
   defmacro fuzz(message, input, context \\ quote(do: _), opts \\ [], contents) do
-    {context, opts} =
-      if opts == [] and Keyword.keyword?(context),
-        do: {quote(do: _), context},
-        else: {context, opts}
-
-    define(message, input, context, Keyword.validate!(opts, seeds: []), contents, __CALLER__)
+    define(message, [input, context, opts], contents, __CALLER__)
   end
 
-  defp define(message, input, context, opts, [do: block], env) do
-    var = input!(input)
+  # More inputs, up to `@max_inputs`.
+  for arity <- 6..(@max_inputs + 4) do
+    args = Macro.generate_arguments(arity - 2, __MODULE__)
+
+    @doc false
+    defmacro fuzz(message, unquote_splicing(args), contents) do
+      define(message, unquote(args), contents, __CALLER__)
+    end
+  end
+
+  defp define(message, args, [do: block], env) do
+    {inputs, rest} = Enum.split_while(args, &match?({:<-, _, [_, _]}, &1))
+    vars = inputs!(inputs, args)
+    {context, opts} = context_and_opts!(rest)
+    opts = Keyword.validate!(opts, seeds: [])
     # Instrumented along with the project.
     additional_modules = Scope.modules_called_by(block, env)
     full_context = Macro.var(:context, __MODULE__)
@@ -86,9 +98,10 @@ defmodule ExFuzz do
         # Not a tail call, so the test's own line stays in stack traces.
         ExFuzz.__run__(
           unquote(opts[:seeds]),
+          unquote(length(vars)),
           unquote(additional_modules),
           unquote(full_context),
-          fn unquote(var) ->
+          fn unquote(vars) ->
             _ = unquote(block)
             :ok
           end
@@ -108,11 +121,35 @@ defmodule ExFuzz do
     end
   end
 
+  defp inputs!([], [input | _]), do: input!(input)
+
+  defp inputs!(inputs, _args) when length(inputs) > @max_inputs do
+    raise ArgumentError, "a fuzz test takes at most #{@max_inputs} inputs, got: #{length(inputs)}"
+  end
+
+  defp inputs!(inputs, _args), do: Enum.map(inputs, &input!/1)
+
   defp input!({:<-, _, [var, {:binary, _, []}]}), do: var
 
   defp input!(input) do
     raise ArgumentError,
           "expected a fuzz input like `data <- binary()`, got: #{Macro.to_string(input)}"
+  end
+
+  # After inputs: an optional context pattern, then optional keyword options.
+  defp context_and_opts!([]), do: {quote(do: _), []}
+
+  defp context_and_opts!([arg]) do
+    if Keyword.keyword?(arg), do: {quote(do: _), arg}, else: {arg, []}
+  end
+
+  defp context_and_opts!([context, []]), do: context_and_opts!([context])
+  defp context_and_opts!([context, opts]) when is_list(opts), do: {context, opts}
+
+  defp context_and_opts!(rest) do
+    raise ArgumentError,
+          "expected fuzz inputs, then an optional context pattern and options, got: " <>
+            Enum.map_join(rest, ", ", &Macro.to_string/1)
   end
 
   # ExUnit tag timeout precedence: @tag, then @describetag, then @moduletag.
@@ -128,25 +165,73 @@ defmodule ExFuzz do
   end
 
   @doc false
-  def __run__(seeds, additional_modules, context, fun) do
+  def __run__(seeds, arity, additional_modules, context, fun) do
     timeout = input_timeout(context[:input_timeout])
+    seeds = seeds!(seeds, arity)
+    saved = saved!(Corpus.load(context.module, context.test), arity)
 
     # If worker environment is defined, start the worker loop.
     case System.get_env(@worker_env) do
       nil ->
-        replay(seeds, context, timeout, fun)
+        replay(seeds, saved, timeout, fun)
 
       settings ->
+        cached = saved!(Corpus.load_cache(context.module, context.test), arity)
+        seeds = Enum.uniq(seeds ++ Enum.map(saved ++ cached, &elem(&1, 1)))
+        # Without seeds, fuzzing starts from empty inputs.
+        seeds = if seeds == [], do: [List.duplicate("", arity)], else: seeds
         run_fuzzer(settings, context, seeds, additional_modules, timeout, fun)
     end
   end
 
-  defp replay(seeds, context, timeout, fun) do
-    corpus = Corpus.load(context.module, context.test)
+  defp seeds!(seeds, arity) do
+    for seed <- seeds, inputs = seed!(seed) do
+      if not count?(inputs, arity) do
+        raise ArgumentError,
+              "seed #{inspect(seed)} doesn't match the fuzz test's number of inputs: " <>
+                "expected #{arity}, got #{length(inputs)}"
+      end
 
+      inputs
+    end
+  end
+
+  defp saved!(saved, arity) do
+    for {path, inputs} <- saved, not count?(inputs, arity) do
+      raise "corpus file #{path} doesn't match the fuzz test's number of inputs: " <>
+              "expected #{arity}, got #{length(inputs)}"
+    end
+
+    saved
+  end
+
+  # A seed as a list of inputs.
+  defp seed!(seed) when is_binary(seed), do: [seed]
+
+  defp seed!(seed) when is_tuple(seed) do
+    inputs = Tuple.to_list(seed)
+    if Enum.all?(inputs, &is_binary/1), do: inputs, else: invalid_seed!(seed)
+  end
+
+  defp seed!(seed), do: invalid_seed!(seed)
+
+  defp invalid_seed!(seed) do
+    raise ArgumentError,
+          "expected each seed to be a binary or a tuple of binaries, got: #{inspect(seed)}"
+  end
+
+  # Whether there are as many `inputs` as the fuzz test takes.
+  defp count?(inputs, arity), do: length(inputs) == arity
+
+  # Inputs as written in `:seeds`.
+  defp inspect_inputs([input]), do: inspect(input)
+  defp inspect_inputs(inputs), do: inputs |> List.to_tuple() |> inspect()
+
+  defp replay(seeds, saved, timeout, fun) do
     inputs =
-      Enum.map(seeds, &{&1, "seed:  " <> inspect(&1)}) ++
-        for {path, input} <- corpus, do: {input, "seed:  #{inspect(input)}\nfile:  #{path}"}
+      Enum.map(seeds, &{&1, "seed:  " <> inspect_inputs(&1)}) ++
+        for {path, input} <- saved,
+            do: {input, "seed:  #{inspect_inputs(input)}\nfile:  #{path}"}
 
     for {input, label} <- inputs do
       case Executor.run(fun, input, timeout: timeout) do
@@ -165,7 +250,7 @@ defmodule ExFuzz do
 
       {:solution, %{input: input, outcome: failure}, path} ->
         rerun = "mix test #{Path.relative_to_cwd(context.file)}:#{context.line}"
-        fail(failure, timeout, "input: #{inspect(input)}\nfile:  #{path}\nrerun: #{rerun}")
+        fail(failure, timeout, "input: #{inspect_inputs(input)}\nfile:  #{path}\nrerun: #{rerun}")
 
       {:error, reason} ->
         raise Error, "could not start fuzzing: #{inspect(reason)}"

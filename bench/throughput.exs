@@ -17,7 +17,7 @@ Benchee.run(%{
         coverage_probes: probes,
         cmp_sites: cmp_sites,
         tokens: tokens,
-        seeds: ["{}", "[1]"],
+        seeds: [["{}"], ["[1]"]],
         max_input_len: 4_096,
         rng_seed: 1
       })

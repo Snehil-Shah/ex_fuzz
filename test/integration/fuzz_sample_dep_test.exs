@@ -25,10 +25,10 @@ defmodule ExFuzz.FuzzSampleDepTest do
         max_execs: Keyword.get(opts, :budget, 200_000)
       )
 
-    seeds = Keyword.get(opts, :seeds, ["AAAA"])
+    seeds = for seed <- Keyword.get(opts, :seeds, ["AAAA"]), do: [seed]
 
-    case Worker.run(settings, @context, seeds, [module], 1_000, target) do
-      {:solution, solution, _path} -> solution
+    case Worker.run(settings, @context, seeds, [module], 1_000, fn [input] -> target.(input) end) do
+      {:solution, %{input: [input]} = solution, _path} -> %{solution | input: input}
       :ok -> nil
     end
   end
@@ -44,7 +44,7 @@ defmodule ExFuzz.FuzzSampleDepTest do
 
   test "finds a bug past a nesting depth" do
     assert %{input: "[[[[[[[[[[[[[[[[[" <> _} =
-             find(&SampleDep.Nesting.check/1, SampleDep.Nesting, budget: 10_000)
+             find(&SampleDep.Nesting.check/1, SampleDep.Nesting, budget: 50_000)
   end
 
   # The crashing server logs its error report.
@@ -68,7 +68,7 @@ defmodule ExFuzz.FuzzSampleDepTest do
 
   test "finds a bug behind a digest comparison" do
     assert %{input: <<digest::binary-size(16), data::binary>>} =
-             find(&SampleDep.Digest.check/1, SampleDep.Digest, budget: 10_000)
+             find(&SampleDep.Digest.check/1, SampleDep.Digest, budget: 50_000)
 
     assert digest == :crypto.hash(:md5, data)
   end

@@ -57,6 +57,22 @@ defmodule ExFuzzTest do
     fuzz "fails only on a saved input", data <- binary(), seeds: ["ok"] do
       if data == "FAIL", do: raise("found")
     end
+
+    fuzz "replays several inputs",
+         left <- binary(),
+         right <- binary(),
+         %{to: to},
+         seeds: [{"a", "b"}] do
+      send(to, {:ran, left, right})
+    end
+
+    fuzz "fails on several inputs", left <- binary(), right <- binary(), seeds: [{"a", "b"}] do
+      raise left <> right
+    end
+
+    fuzz "has a seed for one input", _left <- binary(), _right <- binary(), seeds: ["a"] do
+      :ok
+    end
   end
 
   import ExFuzz.TestHelpers
@@ -150,11 +166,39 @@ defmodule ExFuzzTest do
     end
   end
 
+  test "binds each input to its name, with the context and options after them" do
+    run(:"fuzz replays several inputs", %{to: self()})
+    assert_received {:ran, "a", "b"}
+  end
+
+  test "a failure shows several inputs as a seed of them" do
+    error = assert_raise ExFuzz.Error, fn -> run(:"fuzz fails on several inputs") end
+    assert error.message == ~s[got RuntimeError (ab)\nseed:  {"a", "b"}]
+  end
+
+  test "a seed has one binary per input" do
+    message = ~s(seed "a" doesn't match the fuzz test's number of inputs: expected 2, got 1)
+
+    assert_raise ArgumentError, message, fn ->
+      run(:"fuzz has a seed for one input")
+    end
+  end
+
+  test "a saved input must have as many inputs as the fuzz test takes" do
+    on_exit(fn -> clear_corpus(Examples) end)
+    path = Corpus.save(Examples, :"fuzz fails only on a saved input", ["a", "b"])
+
+    message =
+      "corpus file #{path} doesn't match the fuzz test's number of inputs: expected 1, got 2"
+
+    assert_raise RuntimeError, message, fn -> run(:"fuzz fails only on a saved input") end
+  end
+
   test "replays the test's corpus after its seeds" do
     on_exit(fn -> clear_corpus(Examples) end)
     run(:"fuzz fails only on a saved input")
 
-    path = Corpus.save(Examples, :"fuzz fails only on a saved input", "FAIL")
+    path = Corpus.save(Examples, :"fuzz fails only on a saved input", ["FAIL"])
     error = assert_raise ExFuzz.Error, fn -> run(:"fuzz fails only on a saved input") end
     assert error.message == ~s|got RuntimeError (found)\nseed:  "FAIL"\nfile:  #{path}|
   end

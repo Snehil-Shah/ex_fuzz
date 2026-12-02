@@ -9,7 +9,7 @@ defmodule ExFuzz.TestHelpers do
     coverage_probes: 1,
     cmp_sites: 0,
     tokens: [],
-    seeds: ["AAAA"],
+    seeds: [["AAAA"]],
     max_input_len: 64,
     rng_seed: 1
   }

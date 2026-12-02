@@ -8,7 +8,7 @@ defmodule ExFuzz.RunnerTest do
   test "stops at the first crash and reports the input that caused it" do
     # Crashes on about half the inputs, so reporting the wrong input shows.
     target = fn
-      <<byte, _::binary>> when rem(byte, 2) == 1 -> raise "odd"
+      [<<byte, _::binary>>] when rem(byte, 2) == 1 -> raise "odd"
       _ -> :ok
     end
 
@@ -96,7 +96,7 @@ defmodule ExFuzz.RunnerTest do
     assert_received {:ex_fuzz, :stats, _}
   end
 
-  defp grows(input), do: if(byte_size(input) > 4, do: ExFuzz.Engine.coverage_hit(0))
+  defp grows([input]), do: if(byte_size(input) > 4, do: ExFuzz.Engine.coverage_hit(0))
 
   test "sends inputs that reach new coverage periodically" do
     me = self()
@@ -111,7 +111,7 @@ defmodule ExFuzz.RunnerTest do
         )
       end)
 
-    assert_receive {:ex_fuzz, :corpus, [input]}, 5_000
+    assert_receive {:ex_fuzz, :corpus, [[input]]}, 5_000
     assert byte_size(input) > 4
     send(runner.pid, :stop)
     assert {:done, %{engine: %{corpus: 2}}} = Task.await(runner), "the seed and that input"

@@ -17,15 +17,15 @@ pub struct Config {
     pub cmp_sites: usize,
     /// Dictionary of byte strings that mutations insert into inputs.
     pub tokens: Vec<Vec<u8>>,
-    /// Initial corpus. If empty, the engine starts from a single empty input.
-    pub seeds: Vec<Vec<u8>>,
-    /// Upper bound on generated input length, in bytes.
+    /// Initial corpus.
+    pub seeds: Vec<Vec<Vec<u8>>>,
+    /// Upper bound on each generated input's length, in bytes.
     pub max_input_len: usize,
     /// Seed for the engine's random number generator. `None` seeds from the clock.
     pub rng_seed: Option<u64>,
 }
 
-/// How the target finished running an input.
+/// How the target finished running the inputs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     /// No issues. Maps to [`ExitKind::Ok`](libafl::executors::ExitKind::Ok).
@@ -36,7 +36,7 @@ pub enum Outcome {
     Timeout,
 }
 
-/// What the engine did with an input once its outcome was reported.
+/// What the engine did with the inputs once their outcome was reported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     /// It was not interesting.
@@ -85,11 +85,11 @@ impl std::error::Error for Error {}
 ///
 /// # Protocol
 ///
-/// The caller runs each input between two calls, in this order:
+/// The caller runs inputs between two calls, in this order:
 ///
-/// 1. [`Engine::next`] hands out an input, which is then pending.
-/// 2. The caller runs it.
-/// 3. [`Engine::report`] scores the pending input's outcome.
+/// 1. [`Engine::next`] hands out inputs, which are then pending.
+/// 2. The caller runs them.
+/// 3. [`Engine::report`] scores the pending inputs' outcome.
 ///
 /// A call out of this order returns [`Error::Protocol`].
 pub struct Engine {
@@ -109,6 +109,17 @@ impl Engine {
                 "max_input_len must be at least 1".into(),
             ));
         }
+        let Some(seed) = config.seeds.first() else {
+            return Err(Error::InvalidConfig(
+                "seeds must have at least 1 seed".into(),
+            ));
+        };
+        let inputs = seed.len();
+        if inputs == 0 || config.seeds.iter().any(|seed| seed.len() != inputs) {
+            return Err(Error::InvalidConfig(
+                "seeds must have the same number of inputs, at least 1".into(),
+            ));
+        }
         // One counter per probe + the entry counter (Why? See `Engine::next`).
         let counters = coverage::init(config.coverage_probes + 1);
         cmplog::init(config.cmp_sites);
@@ -118,12 +129,12 @@ impl Engine {
         })
     }
 
-    /// Hand out the next input to run. It stays pending until [`Engine::report`].
+    /// Hand out the next inputs to run. They stay pending until [`Engine::report`].
     ///
-    /// The coverage map is reset just before, so run the input right away.
-    pub fn next(&mut self) -> Result<Vec<u8>, Error> {
+    /// The coverage map is reset just before, so run the inputs right away.
+    pub fn next(&mut self) -> Result<Vec<Vec<u8>>, Error> {
         if self.inner.awaiting_outcome() {
-            return Err(Error::Protocol("the pending input must be reported first"));
+            return Err(Error::Protocol("the pending inputs must be reported first"));
         }
         coverage::reset();
         // HACK: The last counter marks that a run reached the target, as the counter at the start of a
@@ -134,11 +145,11 @@ impl Engine {
         self.inner.next()
     }
 
-    /// Report the pending input's outcome and get the verdict on it.
+    /// Report the pending inputs' outcome and get the verdict on them.
     pub fn report(&mut self, outcome: Outcome) -> Result<Verdict, Error> {
         if !self.inner.awaiting_outcome() {
             return Err(Error::Protocol(
-                "an outcome was given but no input is pending",
+                "an outcome was given but no inputs are pending",
             ));
         }
         self.inner.report(outcome)
@@ -152,13 +163,13 @@ impl Engine {
 
 /// Driver contract.
 pub(crate) trait Driver: Send {
-    /// Score the pending input's run.
+    /// Score the pending inputs' run.
     fn report(&mut self, outcome: Outcome) -> Result<Verdict, Error>;
-    /// Hand out the next input. It stays pending until reported.
-    fn next(&mut self) -> Result<Vec<u8>, Error>;
+    /// Hand out the next inputs. They stay pending until reported.
+    fn next(&mut self) -> Result<Vec<Vec<u8>>, Error>;
     /// See [`Engine::stats`].
     fn stats(&self) -> Stats;
-    /// Whether an input has been handed out and not reported yet.
+    /// Whether inputs have been handed out and not reported yet.
     fn awaiting_outcome(&self) -> bool;
 }
 
@@ -169,13 +180,13 @@ mod tests {
     use super::*;
     use crate::test::support::lock_map;
 
-    /// Config with no seeds and a clock-seeded RNG.
+    /// Config with an empty seed and a clock-seeded RNG.
     fn base(coverage_probes: usize, max_input_len: usize) -> Config {
         Config {
             coverage_probes,
             cmp_sites: 0,
             tokens: Vec::new(),
-            seeds: Vec::new(),
+            seeds: vec![vec![Vec::new()]],
             max_input_len,
             rng_seed: None,
         }
@@ -189,6 +200,31 @@ mod tests {
         ));
         assert!(matches!(
             Engine::new(base(8, 0)),
+            Err(Error::InvalidConfig(_))
+        ));
+        assert!(matches!(
+            Engine::new(Config {
+                seeds: Vec::new(),
+                ..base(8, 4096)
+            }),
+            Err(Error::InvalidConfig(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_seeds_without_inputs_or_with_different_numbers_of_them() {
+        let seeded = |seeds: Vec<Vec<Vec<u8>>>| {
+            Engine::new(Config {
+                seeds,
+                ..base(8, 4096)
+            })
+        };
+        assert!(matches!(seeded(vec![vec![]]), Err(Error::InvalidConfig(_))));
+        assert!(matches!(
+            seeded(vec![
+                vec![b"a".to_vec()],
+                vec![b"b".to_vec(), b"c".to_vec()]
+            ]),
             Err(Error::InvalidConfig(_))
         ));
     }
@@ -216,10 +252,10 @@ mod tests {
             Ok(Verdict::None)
         }
 
-        fn next(&mut self) -> Result<Vec<u8>, Error> {
+        fn next(&mut self) -> Result<Vec<Vec<u8>>, Error> {
             self.calls.lock().unwrap().push(Call::Next);
             self.pending = true;
-            Ok(Vec::new())
+            Ok(vec![Vec::new()])
         }
 
         fn stats(&self) -> Stats {
@@ -251,7 +287,7 @@ mod tests {
         assert_eq!(
             engine.report(Outcome::Ok),
             Err(Error::Protocol(
-                "an outcome was given but no input is pending"
+                "an outcome was given but no inputs are pending"
             ))
         );
         assert!(
@@ -266,7 +302,7 @@ mod tests {
         engine.next().unwrap();
         assert_eq!(
             engine.next(),
-            Err(Error::Protocol("the pending input must be reported first"))
+            Err(Error::Protocol("the pending inputs must be reported first"))
         );
         assert_eq!(*calls.lock().unwrap(), vec![Call::Next]);
     }
@@ -297,9 +333,9 @@ mod tests {
             Ok(Verdict::None)
         }
 
-        fn next(&mut self) -> Result<Vec<u8>, Error> {
+        fn next(&mut self) -> Result<Vec<Vec<u8>>, Error> {
             self.pending = true;
-            Ok(Vec::new())
+            Ok(vec![Vec::new()])
         }
 
         fn stats(&self) -> Stats {

@@ -8,20 +8,21 @@ defmodule ExFuzz.Corpus do
   @version "ex_fuzz v1"
 
   @doc "The test's corpus."
-  @spec load(module(), atom()) :: [{Path.t(), binary()}]
+  @spec load(module(), atom()) :: [{Path.t(), [binary()]}]
   def load(module, test), do: read(dir(Config.get(:corpus_dir), module, test))
 
-  @doc "Saves `input` to the test's corpus. Returns its path."
-  @spec save(module(), atom(), binary()) :: Path.t()
-  def save(module, test, input), do: write(dir(Config.get(:corpus_dir), module, test), input)
+  @doc "Saves `inputs` to the test's corpus. Returns its path."
+  @spec save(module(), atom(), [binary()]) :: Path.t()
+  def save(module, test, inputs), do: write(dir(Config.get(:corpus_dir), module, test), inputs)
 
   @doc "The test's cache."
-  @spec load_cache(module(), atom()) :: [{Path.t(), binary()}]
+  @spec load_cache(module(), atom()) :: [{Path.t(), [binary()]}]
   def load_cache(module, test), do: read(dir(Config.get(:cache_dir), module, test))
 
-  @doc "Saves `input` to the test's cache. Returns its path."
-  @spec save_cache(module(), atom(), binary()) :: Path.t()
-  def save_cache(module, test, input), do: write(dir(Config.get(:cache_dir), module, test), input)
+  @doc "Saves `inputs` to the test's cache. Returns its path."
+  @spec save_cache(module(), atom(), [binary()]) :: Path.t()
+  def save_cache(module, test, inputs),
+    do: write(dir(Config.get(:cache_dir), module, test), inputs)
 
   # Normalized corpus directory: `<base>/MyApp.JasonTest/Jason_never_crashes`.
   defp dir(base, module, test), do: Path.join([base, inspect(module), name(test)])
@@ -45,8 +46,8 @@ defmodule ExFuzz.Corpus do
     end
   end
 
-  defp write(dir, input) do
-    contents = encode(input)
+  defp write(dir, inputs) do
+    contents = encode(inputs)
     hash = :crypto.hash(:sha256, contents) |> Base.encode16(case: :lower) |> binary_part(0, 16)
     path = Path.join(dir, hash)
     File.mkdir_p!(dir)
@@ -54,12 +55,14 @@ defmodule ExFuzz.Corpus do
     path
   end
 
-  # Encode input as a string literal.
+  # Encode inputs as a string literal per line.
   # NOTE: `inspect` loses bytes on older Elixir versions, so we hand roll our own deterministic encoder.
   # Ref: https://github.com/elixir-lang/elixir/commit/44085d43476e3db956b03dfe36de65a7da1926a9
-  defp encode(input) do
-    @version <> "\n\"" <> for(<<byte <- input>>, into: "", do: escape(byte)) <> "\"\n"
+  defp encode(inputs) do
+    @version <> "\n" <> Enum.map_join(inputs, &literal/1)
   end
+
+  defp literal(input), do: "\"" <> for(<<byte <- input>>, into: "", do: escape(byte)) <> "\"\n"
 
   defp escape(?"), do: ~S(\")
   defp escape(?\\), do: ~S(\\)
@@ -72,13 +75,21 @@ defmodule ExFuzz.Corpus do
 
   # Line endings may be `\r\n` after a git checkout.
   defp decode!(path) do
-    with [version, literal] <- String.split(File.read!(path), "\n", parts: 2),
-         @version <- String.trim_trailing(version, "\r"),
-         {:ok, input} when is_binary(input) <-
-           Code.string_to_quoted(literal, existing_atoms_only: true) do
-      input
-    else
-      _ -> raise "invalid corpus file: #{path}"
+    [version | lines] = path |> File.read!() |> String.split("\n")
+    literals = for line <- lines, line = String.trim_trailing(line, "\r"), line != "", do: line
+    inputs = Enum.map(literals, &decode_literal/1)
+
+    if String.trim_trailing(version, "\r") != @version or inputs == [] or :error in inputs do
+      raise "invalid corpus file: #{path}"
+    end
+
+    inputs
+  end
+
+  defp decode_literal(literal) do
+    case Code.string_to_quoted(literal, existing_atoms_only: true) do
+      {:ok, input} when is_binary(input) -> input
+      _ -> :error
     end
   end
 end

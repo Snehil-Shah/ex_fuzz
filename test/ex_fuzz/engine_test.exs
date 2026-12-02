@@ -9,7 +9,7 @@ defmodule ExFuzz.EngineTest do
         coverage_probes: 8,
         cmp_sites: 0,
         tokens: [],
-        seeds: ["AAAA"],
+        seeds: [["AAAA"]],
         max_input_len: 4096,
         rng_seed: 42
       },
@@ -107,16 +107,21 @@ defmodule ExFuzz.EngineTest do
   end
 
   test "hands out the seeds first, adding those that reach new coverage to the corpus" do
-    {:ok, engine} = Engine.new(opts(%{seeds: ["one", "two", "three"]}))
-    assert Engine.next(engine) == "one"
+    {:ok, engine} = Engine.new(opts(%{seeds: [["one"], ["two"], ["three"]]}))
+    assert Engine.next(engine) == ["one"]
     assert Engine.report(engine, :ok) == :none
-    assert Engine.next(engine) == "two"
+    assert Engine.next(engine) == ["two"]
     Engine.coverage_hit(0)
     assert Engine.report(engine, :ok) == :none
-    assert Engine.next(engine) == "three"
+    assert Engine.next(engine) == ["three"]
     assert Engine.report(engine, :ok) == :none
     # "one" for the entry counter and "two" for probe 0.
     assert %{corpus: 2} = Engine.stats(engine)
+  end
+
+  test "hands out a seed's inputs in order" do
+    {:ok, engine} = Engine.new(opts(%{seeds: [["one", "two"]]}))
+    assert Engine.next(engine) == ["one", "two"]
   end
 
   test "reports new coverage as a :corpus verdict" do
@@ -145,11 +150,15 @@ defmodule ExFuzz.EngineTest do
     assert message =~ "coverage_probes"
 
     assert {:error, _} = Engine.new(opts(%{max_input_len: 0}))
+    assert {:error, _} = Engine.new(opts(%{seeds: []}))
+
+    assert {:error, message} = Engine.new(opts(%{seeds: [["one"], ["two", "three"]]}))
+    assert message =~ "seeds"
   end
 
   test "raises on out-of-protocol calls instead of corrupting the engine" do
     {:ok, engine} = Engine.new(opts())
-    assert_raise ErlangError, ~r/no input is pending/, fn -> Engine.report(engine, :ok) end
+    assert_raise ErlangError, ~r/no inputs are pending/, fn -> Engine.report(engine, :ok) end
     Engine.next(engine)
     assert_raise ErlangError, ~r/must be reported first/, fn -> Engine.next(engine) end
     assert_raise ArgumentError, fn -> Engine.report(engine, :bogus) end

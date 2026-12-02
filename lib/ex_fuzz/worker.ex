@@ -69,7 +69,7 @@ defmodule ExFuzz.Worker do
   A solution is saved to the test's corpus, and returned with the path it was saved to. Inputs
   that reach new coverage are saved to the test's cache.
   """
-  @spec run(String.t(), context(), [binary()], [module()], timeout(), Executor.target()) ::
+  @spec run(String.t(), context(), [[binary()]], [module()], timeout(), Executor.target()) ::
           result()
   def run(encoded, context, seeds, additional_modules, timeout, target) do
     settings = decode_settings(encoded)
@@ -106,7 +106,7 @@ defmodule ExFuzz.Worker do
   defp fuzz(settings, context, seeds, additional_modules, timeout, target, forwarder) do
     with {:ok, modules} <- scope(additional_modules),
          {:ok, instrumented} <- Instrument.instrument(modules),
-         {:ok, engine} <- Engine.new(engine_opts(settings, instrumented, seeds(seeds, context))),
+         {:ok, engine} <- Engine.new(engine_opts(settings, instrumented, seeds)),
          :ok <- Instrument.load(instrumented.binaries) do
       writer = cache_writer(context)
 
@@ -119,15 +119,6 @@ defmodule ExFuzz.Worker do
       await_writes(writer)
       result
     end
-  end
-
-  # Load saved seeds.
-  defp seeds(seeds, context) do
-    saved =
-      Corpus.load(context.module, context.test) ++
-        Corpus.load_cache(context.module, context.test)
-
-    Enum.uniq(seeds ++ Enum.map(saved, fn {_path, input} -> input end))
   end
 
   # Saves the runner's new corpus entries to the test's cache.
