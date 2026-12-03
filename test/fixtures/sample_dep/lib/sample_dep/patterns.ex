@@ -35,6 +35,9 @@ defmodule SampleDep.Patterns do
   def integer(0xCAFEBABE), do: :magic
   def integer(n), do: n
 
+  def float(1.5), do: :float
+  def float(x), do: x
+
   def in_fn(list), do: Enum.map(list, fn "FN" <> _ -> :fn; other -> other end)
 
   def in_match(input) do

@@ -47,6 +47,13 @@ defmodule ExFuzz.CorpusTest do
     assert Corpus.load(__MODULE__, test) == [{path, [input]}]
   end
 
+  test "writes other values as their literals", %{test: test} do
+    values = [31_337, -5, 1.5, -2.0e-10, true, false]
+    path = Corpus.save(__MODULE__, test, values)
+    assert File.read!(path) == "ex_fuzz v1\n31337\n-5\n1.5\n-2.0e-10\ntrue\nfalse\n"
+    assert Corpus.load(__MODULE__, test) == [{path, values}]
+  end
+
   test "writes one literal per input, on its own line", %{test: test} do
     path = Corpus.save(__MODULE__, test, ["left", "right"])
     assert File.read!(path) == ~s(ex_fuzz v1\n"left"\n"right"\n)
@@ -62,7 +69,13 @@ defmodule ExFuzz.CorpusTest do
   test "refuses loading a file with broken encoding", %{test: test} do
     path = Corpus.save(__MODULE__, test, ["input"])
 
-    for contents <- ["input", ~s(ex_fuzz v2\n"input"\n), ~s(ex_fuzz v1\n:input\n)] do
+    for contents <- [
+          "input",
+          ~s(ex_fuzz v2\n"input"\n),
+          ~s(ex_fuzz v1\n:input\n),
+          ~s(ex_fuzz v1\n1 + 1\n),
+          ~s(ex_fuzz v1\nSystem.halt\(\)\n)
+        ] do
       File.write!(path, contents)
       message = "invalid corpus file: #{path}"
       assert_raise RuntimeError, message, fn -> Corpus.load(__MODULE__, test) end

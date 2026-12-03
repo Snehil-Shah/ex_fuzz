@@ -282,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn report_requires_a_pending_input() {
+    fn report_requires_pending_inputs() {
         let (_lock, mut engine, calls) = call_recording_engine();
         assert_eq!(
             engine.report(Outcome::Ok),
@@ -297,7 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn next_requires_the_pending_input_to_be_reported() {
+    fn next_requires_the_pending_inputs_to_be_reported() {
         let (_lock, mut engine, calls) = call_recording_engine();
         engine.next().unwrap();
         assert_eq!(
@@ -308,7 +308,7 @@ mod tests {
     }
 
     #[test]
-    fn protocol_errors_leave_the_pending_input_reportable() {
+    fn protocol_errors_leave_the_pending_inputs_reportable() {
         let (_lock, mut engine, calls) = call_recording_engine();
         engine.next().unwrap();
         assert!(engine.next().is_err());

@@ -7,20 +7,23 @@ defmodule ExFuzz.Corpus do
 
   @version "ex_fuzz v1"
 
+  @typedoc "A fuzz test input."
+  @type input :: binary() | number() | boolean()
+
   @doc "The test's corpus."
-  @spec load(module(), atom()) :: [{Path.t(), [binary()]}]
+  @spec load(module(), atom()) :: [{Path.t(), [input()]}]
   def load(module, test), do: read(dir(Config.get(:corpus_dir), module, test))
 
   @doc "Saves `inputs` to the test's corpus. Returns its path."
-  @spec save(module(), atom(), [binary()]) :: Path.t()
+  @spec save(module(), atom(), [input()]) :: Path.t()
   def save(module, test, inputs), do: write(dir(Config.get(:corpus_dir), module, test), inputs)
 
   @doc "The test's cache."
-  @spec load_cache(module(), atom()) :: [{Path.t(), [binary()]}]
+  @spec load_cache(module(), atom()) :: [{Path.t(), [input()]}]
   def load_cache(module, test), do: read(dir(Config.get(:cache_dir), module, test))
 
   @doc "Saves `inputs` to the test's cache. Returns its path."
-  @spec save_cache(module(), atom(), [binary()]) :: Path.t()
+  @spec save_cache(module(), atom(), [input()]) :: Path.t()
   def save_cache(module, test, inputs),
     do: write(dir(Config.get(:cache_dir), module, test), inputs)
 
@@ -55,14 +58,18 @@ defmodule ExFuzz.Corpus do
     path
   end
 
-  # Encode inputs as a string literal per line.
-  # NOTE: `inspect` loses bytes on older Elixir versions, so we hand roll our own deterministic encoder.
-  # Ref: https://github.com/elixir-lang/elixir/commit/44085d43476e3db956b03dfe36de65a7da1926a9
+  # Encode inputs as a literal per line.
   defp encode(inputs) do
-    @version <> "\n" <> Enum.map_join(inputs, &literal/1)
+    @version <> "\n" <> Enum.map_join(inputs, &(literal(&1) <> "\n"))
   end
 
-  defp literal(input), do: "\"" <> for(<<byte <- input>>, into: "", do: escape(byte)) <> "\"\n"
+  # NOTE: `inspect` loses bytes on older Elixir versions, so we hand roll our own deterministic encoder.
+  # Ref: https://github.com/elixir-lang/elixir/commit/44085d43476e3db956b03dfe36de65a7da1926a9
+  defp literal(input) when is_binary(input),
+    do: "\"" <> for(<<byte <- input>>, into: "", do: escape(byte)) <> "\""
+
+  defp literal(input) when is_float(input), do: Float.to_string(input)
+  defp literal(input) when is_integer(input) or is_boolean(input), do: to_string(input)
 
   defp escape(?"), do: ~S(\")
   defp escape(?\\), do: ~S(\\)
@@ -88,7 +95,9 @@ defmodule ExFuzz.Corpus do
 
   defp decode_literal(literal) do
     case Code.string_to_quoted(literal, existing_atoms_only: true) do
-      {:ok, input} when is_binary(input) -> input
+      {:ok, input} when is_binary(input) or is_number(input) or is_boolean(input) -> input
+      # Negative numbers read as `-` applied to a number.
+      {:ok, {:-, _, [number]}} when is_number(number) -> -number
       _ -> :error
     end
   end

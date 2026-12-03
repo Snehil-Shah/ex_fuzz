@@ -27,6 +27,7 @@ defmodule SampleDep.Literals do
       input == "BODY" -> :body
       String.starts_with?(input, "PREFIX") -> :call
       70_000 < n -> :integer
+      n == 0.75 -> :float
       true -> "a body string"
     end
   end

@@ -219,7 +219,7 @@ defmodule ExFuzz.Instrument do
 
   defp walk({:op, anno, op, left, right}, acc) when op in @comparisons do
     constants = Enum.filter([left, right], &constant?/1)
-    acc = %{acc | tokens: tokens(constants, integer_tokens(op, left, right, acc.tokens))}
+    acc = %{acc | tokens: tokens(constants, number_tokens(op, left, right, acc.tokens))}
     {[left, right], acc} = walk([left, right], acc)
 
     case constants do
@@ -456,7 +456,7 @@ defmodule ExFuzz.Instrument do
   defp guard_entry_for({:term, path}, bytes) when is_binary(bytes) and byte_size(bytes) >= 2,
     do: [{path, bytes}]
 
-  defp guard_entry_for({:term, path}, n) when is_integer(n), do: [{path, n}]
+  defp guard_entry_for({:term, path}, n) when is_number(n), do: [{path, n}]
 
   defp guard_entry_for({:segment, path, offset, _bits, types}, bytes)
        when is_binary(bytes) and byte_size(bytes) >= 2 do
@@ -632,6 +632,7 @@ defmodule ExFuzz.Instrument do
     do: expected(left, path) ++ expected(right, path)
 
   defp expected({:integer, _anno, n}, path), do: [{path, n}]
+  defp expected({:float, _anno, x}, path), do: [{path, x}]
   defp expected(_pattern, _path), do: []
 
   defp expected_elements({:cons, _anno, head, tail}, path, index),
@@ -804,19 +805,21 @@ defmodule ExFuzz.Instrument do
   end
 
   defp tokens({:op, _anno, op, left, right}, tokens) when op in @comparisons,
-    do: tokens([left, right], integer_tokens(op, left, right, tokens))
+    do: tokens([left, right], number_tokens(op, left, right, tokens))
 
   defp tokens(tuple, tokens) when is_tuple(tuple), do: tokens(Tuple.to_list(tuple), tokens)
   defp tokens(list, tokens) when is_list(list), do: Enum.reduce(list, tokens, &tokens/2)
   defp tokens(_other, tokens), do: tokens
 
-  # Add an integer compared against, and its neighbor for ordering comparisons.
-  defp integer_tokens(op, _left, {:integer, _anno, n}, tokens), do: integer_tokens(op, n, tokens)
+  # Add a number compared against, as integer or float tokens.
+  defp number_tokens(op, _left, {:integer, _anno, n}, tokens), do: integer_tokens(op, n, tokens)
 
-  defp integer_tokens(op, {:integer, _anno, n}, _right, tokens),
+  defp number_tokens(op, {:integer, _anno, n}, _right, tokens),
     do: integer_tokens(flip(op), n, tokens)
 
-  defp integer_tokens(_op, _left, _right, tokens), do: tokens
+  defp number_tokens(_op, _left, {:float, _anno, x}, tokens), do: float_tokens(x, tokens)
+  defp number_tokens(_op, {:float, _anno, x}, _right, tokens), do: float_tokens(x, tokens)
+  defp number_tokens(_op, _left, _right, tokens), do: tokens
 
   defp integer_tokens(op, n, tokens) do
     # Pick 4 or 8 bytes, skipping small values (like LibAFL's autotokens).
@@ -837,6 +840,9 @@ defmodule ExFuzz.Instrument do
       tokens
     end
   end
+
+  defp float_tokens(x, tokens) when x == 0, do: tokens
+  defp float_tokens(x, tokens), do: [<<x::float-little>>, <<x::float>> | tokens]
 
   defp neighbor(op, n) when op in [:>, :"=<"] and Bitwise.band(n, 0xFFFF) != 0xFFFE, do: [n + 1]
   defp neighbor(op, n) when op in [:<, :>=] and Bitwise.band(n, 0xFFFF) != 1, do: [n - 1]

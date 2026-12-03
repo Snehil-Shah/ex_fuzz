@@ -9,6 +9,9 @@ defmodule SampleDep.Guards do
   def integer(n) when n > 70_000, do: :big
   def integer(n), do: n
 
+  def float(x) when x == 2.5, do: :float
+  def float(x), do: x
+
   def segment(<<head::binary-size(5), _::binary>>) when head == "MAGIC", do: :magic
   def segment(<<n::32-little, _::binary>>) when n == 0xCAFEBABE, do: :little
   def segment(other), do: other

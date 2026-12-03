@@ -27,7 +27,7 @@ defmodule ExFuzz do
   You can configure this with `:corpus_dir` under the `:ex_fuzz` key of your project config.
   """
 
-  alias ExFuzz.{Corpus, Executor, Scope, Worker}
+  alias ExFuzz.{Corpus, Executor, Generators, Scope, Worker}
 
   # Worker environment settings. Defined by `ExFuzz.Coordinator` when dispatching fuzz workers.
   @worker_env "EX_FUZZ_WORKER"
@@ -45,17 +45,22 @@ defmodule ExFuzz do
   defmacro __using__(_opts) do
     quote do
       import ExFuzz, only: unquote(@fuzz_arities)
+      import ExFuzz.Generators
     end
   end
 
   @doc """
-  Defines a fuzz test with `message`, running its body as the target, once per input.
+  Defines a fuzz test with `message`, running its body as the target on generated inputs.
+
+  Each input is drawn from a typed generator, like `data <- binary()`.
+  To learn more about the available generators, see `ExFuzz.Generators`.
 
   The test may also define a pattern, which will be matched against the test context.
 
   ## Options
 
     * `:seeds` - example inputs that fuzzing starts from, part of the seed corpus.
+      Each seed is a value, or a tuple of values when the test takes several inputs.
 
   ## Examples
 
@@ -63,6 +68,10 @@ defmodule ExFuzz do
         with {:ok, term} <- Jason.decode(data) do
           assert Jason.decode!(Jason.encode!(term)) == term
         end
+      end
+
+      fuzz "Earmark never crashes", md <- string(:utf8), gfm <- boolean(), seeds: [{"# Hi", true}] do
+        EarmarkParser.as_ast(md, gfm: gfm)
       end
 
   You can start fuzzing the target using `mix fuzz`:
@@ -85,7 +94,9 @@ defmodule ExFuzz do
 
   defp define(message, args, [do: block], env) do
     {inputs, rest} = Enum.split_while(args, &match?({:<-, _, [_, _]}, &1))
-    vars = inputs!(inputs, args)
+    inputs = inputs!(inputs, args)
+    patterns = for {:<-, _, [pattern, _generator]} <- inputs, do: pattern
+    generators = for {:<-, _, [_pattern, generator]} <- inputs, do: generator
     {context, opts} = context_and_opts!(rest)
     opts = Keyword.validate!(opts, seeds: [])
     # Instrumented along with the project.
@@ -97,11 +108,12 @@ defmodule ExFuzz do
       quote do
         # Not a tail call, so the test's own line stays in stack traces.
         ExFuzz.__run__(
+          unquote(generators),
+          unquote(Enum.map(inputs, &Macro.to_string/1)),
           unquote(opts[:seeds]),
-          unquote(length(vars)),
           unquote(additional_modules),
           unquote(full_context),
-          fn unquote(vars) ->
+          fn unquote(patterns) ->
             _ = unquote(block)
             :ok
           end
@@ -129,7 +141,7 @@ defmodule ExFuzz do
 
   defp inputs!(inputs, _args), do: Enum.map(inputs, &input!/1)
 
-  defp input!({:<-, _, [var, {:binary, _, []}]}), do: var
+  defp input!({:<-, _, [_pattern, _generator]} = input), do: input
 
   defp input!(input) do
     raise ArgumentError,
@@ -165,76 +177,110 @@ defmodule ExFuzz do
   end
 
   @doc false
-  def __run__(seeds, arity, additional_modules, context, fun) do
+  def __run__(generators, clauses, seeds, additional_modules, context, fun) do
     timeout = input_timeout(context[:input_timeout])
-    seeds = seeds!(seeds, arity)
-    saved = saved!(Corpus.load(context.module, context.test), arity)
+    generators!(generators, clauses)
+    seeds = seeds!(seeds, generators, clauses)
+    saved = saved!(Corpus.load(context.module, context.test), generators, clauses)
+
+    # The body takes decoded inputs.
+    decode = &decode(generators, &1)
+    target = &fun.(decode.(&1))
 
     # If worker environment is defined, start the worker loop.
     case System.get_env(@worker_env) do
       nil ->
-        replay(seeds, saved, timeout, fun)
+        replay(seeds, saved, timeout, target, decode)
 
       settings ->
-        cached = saved!(Corpus.load_cache(context.module, context.test), arity)
+        cached = saved!(Corpus.load_cache(context.module, context.test), generators, clauses)
         seeds = Enum.uniq(seeds ++ Enum.map(saved ++ cached, &elem(&1, 1)))
-        # Without seeds, fuzzing starts from empty inputs.
-        seeds = if seeds == [], do: [List.duplicate("", arity)], else: seeds
-        run_fuzzer(settings, context, seeds, additional_modules, timeout, fun)
+        seeds = if seeds == [], do: [default_seed(generators)], else: seeds
+        run_fuzzer(settings, context, seeds, additional_modules, timeout, target, decode)
     end
   end
 
-  defp seeds!(seeds, arity) do
-    for seed <- seeds, inputs = seed!(seed) do
+  defp generators!(generators, clauses) do
+    for {generator, clause} <- Enum.zip(generators, clauses),
+        not is_struct(generator, Generators) do
+      raise ArgumentError, "expected a generator in `#{clause}`, got: #{inspect(generator)}"
+    end
+  end
+
+  defp decode(generators, inputs), do: Enum.zip_with(generators, inputs, &Generators.__decode__/2)
+
+  # Empty bytes, encoded.
+  defp default_seed(generators) do
+    for generator <- generators do
+      {:ok, input} = Generators.__encode__(generator, Generators.__decode__(generator, ""))
+      input
+    end
+  end
+
+  defp seeds!(seeds, generators, clauses) do
+    arity = length(generators)
+
+    for seed <- seeds do
+      inputs = if arity > 1 and is_tuple(seed), do: Tuple.to_list(seed), else: [seed]
+
       if not count?(inputs, arity) do
         raise ArgumentError,
               "seed #{inspect(seed)} doesn't match the fuzz test's number of inputs: " <>
                 "expected #{arity}, got #{length(inputs)}"
       end
 
-      inputs
+      case encode(generators, clauses, inputs) do
+        {:ok, inputs} ->
+          inputs
+
+        {:error, clause, input} ->
+          raise ArgumentError, "expected a seed value of `#{clause}`, got: #{inspect(input)}"
+      end
     end
   end
 
-  defp saved!(saved, arity) do
-    for {path, inputs} <- saved, not count?(inputs, arity) do
-      raise "corpus file #{path} doesn't match the fuzz test's number of inputs: " <>
-              "expected #{arity}, got #{length(inputs)}"
+  defp saved!(saved, generators, clauses) do
+    for {path, inputs} <- saved do
+      if not count?(inputs, length(generators)) do
+        raise "corpus file #{path} doesn't match the fuzz test's number of inputs: " <>
+                "expected #{length(generators)}, got #{length(inputs)}"
+      end
+
+      case encode(generators, clauses, inputs) do
+        {:ok, inputs} ->
+          {path, inputs}
+
+        {:error, clause, input} ->
+          raise "expected a value of `#{clause}` in corpus file #{path}, got: #{inspect(input)}"
+      end
     end
-
-    saved
   end
 
-  # A seed as a list of inputs.
-  defp seed!(seed) when is_binary(seed), do: [seed]
+  defp encode(generators, clauses, inputs) do
+    results = Enum.zip_with(generators, inputs, &Generators.__encode__/2)
 
-  defp seed!(seed) when is_tuple(seed) do
-    inputs = Tuple.to_list(seed)
-    if Enum.all?(inputs, &is_binary/1), do: inputs, else: invalid_seed!(seed)
-  end
-
-  defp seed!(seed), do: invalid_seed!(seed)
-
-  defp invalid_seed!(seed) do
-    raise ArgumentError,
-          "expected each seed to be a binary or a tuple of binaries, got: #{inspect(seed)}"
+    case Enum.find_index(results, &(&1 == :error)) do
+      nil -> {:ok, Enum.map(results, fn {:ok, input} -> input end)}
+      index -> {:error, Enum.at(clauses, index), Enum.at(inputs, index)}
+    end
   end
 
   # Whether there are as many `inputs` as the fuzz test takes.
   defp count?(inputs, arity), do: length(inputs) == arity
 
-  # Inputs as written in `:seeds`.
+  # Decoded inputs as written in `:seeds`.
   defp inspect_inputs([input]), do: inspect(input)
   defp inspect_inputs(inputs), do: inputs |> List.to_tuple() |> inspect()
 
-  defp replay(seeds, saved, timeout, fun) do
-    inputs =
-      Enum.map(seeds, &{&1, "seed:  " <> inspect_inputs(&1)}) ++
-        for {path, input} <- saved,
-            do: {input, "seed:  #{inspect_inputs(input)}\nfile:  #{path}"}
+  defp replay(seeds, saved, timeout, target, decode) do
+    seed = &("seed:  " <> inspect_inputs(decode.(&1)))
 
-    for {input, label} <- inputs do
-      case Executor.run(fun, input, timeout: timeout) do
+    runs =
+      Enum.map(seeds, &{&1, seed.(&1)}) ++
+        for {path, inputs} <- saved, do: {inputs, seed.(inputs) <> "\nfile:  " <> path}
+
+    for {inputs, label} <- runs do
+      case Executor.run(target, inputs, timeout: timeout) do
         :ok -> :ok
         failure -> fail(failure, timeout, label)
       end
@@ -243,14 +289,15 @@ defmodule ExFuzz do
     :ok
   end
 
-  defp run_fuzzer(settings, context, seeds, additional_modules, timeout, fun) do
-    case Worker.run(settings, context, seeds, additional_modules, timeout, fun) do
+  defp run_fuzzer(settings, context, seeds, additional_modules, timeout, target, decode) do
+    case Worker.run(settings, context, seeds, additional_modules, timeout, target, decode) do
       :ok ->
         :ok
 
-      {:solution, %{input: input, outcome: failure}, path} ->
+      {:solution, %{inputs: inputs, outcome: failure}, path} ->
         rerun = "mix test #{Path.relative_to_cwd(context.file)}:#{context.line}"
-        fail(failure, timeout, "input: #{inspect_inputs(input)}\nfile:  #{path}\nrerun: #{rerun}")
+        inputs = inspect_inputs(decode.(inputs))
+        fail(failure, timeout, "input: #{inputs}\nfile:  #{path}\nrerun: #{rerun}")
 
       {:error, reason} ->
         raise Error, "could not start fuzzing: #{inspect(reason)}"

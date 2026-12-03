@@ -1,7 +1,7 @@
 defmodule ExFuzz.Executor do
   @moduledoc false
 
-  # Runs one input in a fresh process, the way ExUnit runs each test.
+  # Runs a set of inputs in a fresh process, the way ExUnit runs each test.
 
   # Reduce GC pressure with a bigger starting heap.
   # The number was decided with some benchmarking on real targets.
@@ -15,14 +15,14 @@ defmodule ExFuzz.Executor do
   @type target :: ([binary()] -> term())
 
   @doc """
-  Runs `target.(input)` in a fresh process.
+  Runs `target.(inputs)` in a fresh process.
 
   Options:
-    * `:timeout` (required) - milliseconds before the input is killed.
-    * `:min_heap_size` - starting heap of the input process, in words. Defaults to #{@default_min_heap_size}.
+    * `:timeout` (required) - milliseconds before the inputs are killed.
+    * `:min_heap_size` - starting heap of the inputs' process, in words. Defaults to #{@default_min_heap_size}.
   """
   @spec run(target(), [binary()], [option()]) :: outcome()
-  def run(target, input, opts) do
+  def run(target, inputs, opts) do
     timeout = Keyword.fetch!(opts, :timeout)
     min_heap_size = Keyword.get(opts, :min_heap_size, @default_min_heap_size)
 
@@ -32,7 +32,7 @@ defmodule ExFuzz.Executor do
       Process.spawn(
         fn ->
           Process.put(:"$callers", callers)
-          exit({:done, call(target, input)})
+          exit({:done, call(target, inputs)})
         end,
         [:monitor, min_heap_size: min_heap_size]
       )
@@ -44,8 +44,8 @@ defmodule ExFuzz.Executor do
     end
   end
 
-  defp call(target, input) do
-    target.(input)
+  defp call(target, inputs) do
+    target.(inputs)
     :ok
   catch
     kind, reason -> {:crash, kind, reason, __STACKTRACE__}
@@ -55,7 +55,7 @@ defmodule ExFuzz.Executor do
   # Killed by an exit signal before returning, e.g. from a linked process.
   defp outcome(pid, reason), do: {:crash, {:EXIT, pid}, reason, []}
 
-  # Takes the stack trace before killing, so the report shows where the input hung.
+  # Takes the stack trace before killing, so the report shows where the inputs hung.
   defp kill(pid, ref) do
     stacktrace = Process.info(pid, :current_stacktrace)
     Process.exit(pid, :kill)

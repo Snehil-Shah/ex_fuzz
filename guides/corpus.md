@@ -29,7 +29,7 @@ seed:  "[1,"
 file:  test/fixtures/fuzz/JasonTest/Jason_never_crashes/616b86e4dec8d1b7
 ```
 
-Each test has its own directory, named after its module and test name.
+Each test has its own directory, named after its module and test name. Each file holds the input's values.
 
 > #### Commit your corpus {: .tip}
 >

@@ -12,10 +12,10 @@ defmodule ExFuzz.RunnerTest do
       _ -> :ok
     end
 
-    assert {:solution, %{input: input, outcome: {:crash, :error, %RuntimeError{}, _}}, stats} =
+    assert {:solution, %{inputs: inputs, outcome: {:crash, :error, %RuntimeError{}, _}}, stats} =
              Runner.run(engine(), target, report_to: self(), timeout: 1_000, max_execs: 1_000)
 
-    assert_raise RuntimeError, "odd", fn -> target.(input) end
+    assert_raise RuntimeError, "odd", fn -> target.(inputs) end
     assert stats.engine.solutions == 1
     assert stats.engine.executions < 1_000
   end

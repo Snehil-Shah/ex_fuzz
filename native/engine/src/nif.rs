@@ -242,7 +242,7 @@ fn log_pair(site: usize, left: Term, right: Term, left_is_const: bool) {
             site,
             Operands::Bytes(left.as_slice().to_vec(), right.as_slice().to_vec()),
         );
-    } else if let (Some(left), Some(right)) = (integer(left), integer(right)) {
+    } else if let Some((left, right)) = numbers(left, right) {
         cmplog::log(
             site,
             Operands::Integers {
@@ -331,7 +331,7 @@ fn log_expected(site: usize, found: Term, offset: Option<i64>, literal: Term) {
                 log_bytes(site, &literal, element);
             }
         }
-    } else if let (Some(left), Some(right)) = (integer(literal), integer(found)) {
+    } else if let Some((left, right)) = numbers(literal, found) {
         cmplog::log(
             site,
             Operands::Integers {
@@ -366,6 +366,20 @@ fn integer(term: Term) -> Option<u64> {
     term.decode::<u64>()
         .ok()
         .or_else(|| term.decode::<i64>().ok().map(|n| n as u64))
+}
+
+/// Two numbers as 64-bit patterns.
+fn numbers(left: Term, right: Term) -> Option<(u64, u64)> {
+    if let (Some(left), Some(right)) = (integer(left), integer(right)) {
+        return Some((left, right));
+    }
+    Some((float(left)?.to_bits(), float(right)?.to_bits()))
+}
+
+fn float(term: Term) -> Option<f64> {
+    term.decode::<f64>()
+        .ok()
+        .or_else(|| term.decode::<i64>().ok().map(|n| n as f64))
 }
 
 /// [`cmplog::get`], each comparison as `{left, right}`.

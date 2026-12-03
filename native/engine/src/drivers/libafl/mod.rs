@@ -1,6 +1,6 @@
 //! The LibAFL driver.
 //!
-//! LibAFL hands out one input at a time and the caller runs it,
+//! LibAFL hands out one run's inputs at a time and the caller runs them,
 //! and each round follows AFL++'s stages on one corpus entry.
 //!
 //! Ref: <https://github.com/AFLplusplus/AFLplusplus/blob/stable/docs/afl-fuzz_approach.md>
@@ -239,9 +239,9 @@ where
         + HasRand,
     OT: ObserversTuple<Inputs, S>,
 {
-    /// Hand the finished run to LibAFL and work out what it did with the input.
+    /// Hand the finished run to LibAFL and work out what it did with the inputs.
     fn report(&mut self, outcome: Outcome) -> Result<Verdict, Error> {
-        let input = self
+        let inputs = self
             .pending
             .take()
             .expect("Engine::report checks the protocol against awaiting_outcome()");
@@ -253,7 +253,7 @@ where
 
         // Bucket the hit counts via the observers' post-run hook.
         self.observers
-            .post_exec_all(&mut self.state, &input, &exit_kind)?;
+            .post_exec_all(&mut self.state, &inputs, &exit_kind)?;
 
         // Trace and calibration runs are only judged when they fail.
         match self.round {
@@ -262,19 +262,19 @@ where
                 self.state
                     .metadata_or_insert_with(CmpValuesMetadata::new)
                     .add_from(self.cmp_sites, &mut CmpLog(cmplog::take()));
-                let verdict = self.judge_failure(&input, exit_kind)?;
+                let verdict = self.judge_failure(&inputs, exit_kind)?;
                 self.start_i2s(id)?;
                 return Ok(verdict);
             }
             Round::Calibrate(id) => {
-                let verdict = self.judge_failure(&input, exit_kind)?;
+                let verdict = self.judge_failure(&inputs, exit_kind)?;
                 self.calibrate(id, exit_kind)?;
                 return Ok(verdict);
             }
             _ => {}
         }
 
-        let added = self.evaluate(&input, exit_kind)?;
+        let added = self.evaluate(&inputs, exit_kind)?;
         let seed = self.seeds.pop_front().is_some();
         if !seed {
             match self.round {
@@ -292,19 +292,19 @@ where
         })
     }
 
-    /// Hand out the next seed, or the next input of the current round.
+    /// Hand out the next seed, or the next inputs of the current round.
     fn next(&mut self) -> Result<Vec<Vec<u8>>, Error> {
-        let input = match self.seeds.front() {
+        let inputs = match self.seeds.front() {
             Some(seed) => seed.clone(),
-            None => self.next_input()?,
+            None => self.next_inputs()?,
         };
-        let inputs = input
+        let parts = inputs
             .parts()
             .iter()
             .map(|(_, part)| part.as_ref().clone())
             .collect();
-        self.pending = Some(input);
-        Ok(inputs)
+        self.pending = Some(inputs);
+        Ok(parts)
     }
 
     /// Read the counts from LibAFL's state.
@@ -335,16 +335,20 @@ where
         + HasNamedMetadata
         + HasRand,
 {
-    /// Add a run's input to the corpus if it reached new coverage, or to the solutions if it failed.
-    fn evaluate(&mut self, input: &Inputs, exit_kind: ExitKind) -> Result<Option<CorpusId>, Error> {
-        // Count its path for the power schedule.
+    /// Add a run's inputs to the corpus if they reached new coverage, or to the solutions if they failed.
+    fn evaluate(
+        &mut self,
+        inputs: &Inputs,
+        exit_kind: ExitKind,
+    ) -> Result<Option<CorpusId>, Error> {
+        // Count their path for the power schedule.
         self.fuzzer
             .scheduler_mut()
-            .on_evaluation(&mut self.state, input, &self.observers)?;
+            .on_evaluation(&mut self.state, inputs, &self.observers)?;
         let (_result, added) = self.fuzzer.evaluate_execution(
             &mut self.state,
             &mut self.mgr,
-            input,
+            inputs,
             &self.observers,
             &exit_kind,
             true,
@@ -353,14 +357,14 @@ where
     }
 
     /// Judge a failed run against the objective.
-    fn judge_failure(&mut self, input: &Inputs, exit_kind: ExitKind) -> Result<Verdict, Error> {
+    fn judge_failure(&mut self, inputs: &Inputs, exit_kind: ExitKind) -> Result<Verdict, Error> {
         if exit_kind == ExitKind::Ok {
             return Ok(Verdict::None);
         }
         let result = self.fuzzer.check_results(
             &mut self.state,
             &mut self.mgr,
-            input,
+            inputs,
             &self.observers,
             &exit_kind,
         )?;
@@ -370,7 +374,7 @@ where
         self.fuzzer.process_execution(
             &mut self.state,
             &mut self.mgr,
-            input,
+            inputs,
             &result,
             &exit_kind,
             &self.observers,
@@ -378,8 +382,8 @@ where
         Ok(Verdict::Solution)
     }
 
-    /// Get the next input of the current round, starting a new round when needed.
-    fn next_input(&mut self) -> Result<Inputs, Error> {
+    /// Get the next inputs of the current round, starting a new round when needed.
+    fn next_inputs(&mut self) -> Result<Inputs, Error> {
         loop {
             match self.round {
                 Round::Idle => {
@@ -393,20 +397,20 @@ where
                     }
                 }
                 Round::Calibrate(id) => {
-                    let input = self.state.corpus().cloned_input_for_id(id)?;
+                    let inputs = self.state.corpus().cloned_input_for_id(id)?;
                     self.calibration.handed_out();
-                    return Ok(input);
+                    return Ok(inputs);
                 }
                 Round::Trace(id) => {
                     cmplog::enable();
                     return Ok(self.state.corpus().cloned_input_for_id(id)?);
                 }
                 Round::I2s(id) => match self.i2s.next(&mut self.state)? {
-                    Some(input) => return Ok(input),
+                    Some(inputs) => return Ok(inputs),
                     None => self.start_power(id)?,
                 },
                 Round::Power(id) => match self.power.next(&mut self.state)? {
-                    Some(input) => return Ok(input),
+                    Some(inputs) => return Ok(inputs),
                     None => self.end_round(id)?,
                 },
             }
@@ -476,7 +480,7 @@ pub(crate) fn build(
         )
     };
     // Bucket the counts, so a loop running one more time isn't new coverage,
-    // and track which entries each input covers, for the scheduler's minimizer.
+    // and track which entries each run's inputs cover, for the scheduler's minimizer.
     let observer = HitcountsMapObserver::new(map).track_indices();
     let mut feedback = MaxMapFeedback::new(&observer);
     // A run is a bug if it crashed or timed out.
@@ -548,7 +552,7 @@ mod tests {
         }
     }
 
-    /// Hand out the next input with the map reset and the entry marked, as `Engine::next` does.
+    /// Hand out the next inputs with the map reset and the entry marked, as `Engine::next` does.
     fn next(driver: &mut Box<dyn Driver>) -> Vec<Vec<u8>> {
         coverage::reset();
         coverage::hit(coverage::len() - 1);
@@ -556,14 +560,14 @@ mod tests {
     }
 
     #[test]
-    fn awaiting_outcome_follows_the_pending_input() {
+    fn awaiting_outcome_follows_the_pending_inputs() {
         let _lock = lock_map();
         let mut driver = build(config(), coverage::init(8)).unwrap();
         assert!(!driver.awaiting_outcome(), "nothing handed out yet");
         next(&mut driver);
-        assert!(driver.awaiting_outcome(), "an input is out");
+        assert!(driver.awaiting_outcome(), "inputs are out");
         driver.report(Outcome::Ok).unwrap();
-        assert!(!driver.awaiting_outcome(), "the input was reported");
+        assert!(!driver.awaiting_outcome(), "the inputs were reported");
     }
 
     #[test]
@@ -593,10 +597,10 @@ mod tests {
         build(Config { seeds, ..config() }, coverage::init(8)).unwrap()
     }
 
-    /// Run one input that ends with `outcome`. Returns the input and its verdict.
+    /// Run inputs that end with `outcome`. Returns the inputs and their verdict.
     fn run(driver: &mut Box<dyn Driver>, outcome: Outcome) -> (Vec<Vec<u8>>, Verdict) {
-        let input = next(driver);
-        (input, driver.report(outcome).unwrap())
+        let inputs = next(driver);
+        (inputs, driver.report(outcome).unwrap())
     }
 
     #[test]
@@ -677,15 +681,15 @@ mod tests {
         run_reaching(&mut driver, &[1]);
         assert_eq!(driver.stats().corpus, 2);
 
-        let input = run(&mut driver, Outcome::Ok).0;
+        let inputs = run(&mut driver, Outcome::Ok).0;
         assert!(
-            input == [b"one"] || input == [b"two"],
+            inputs == [b"one"] || inputs == [b"two"],
             "calibrating an entry"
         );
         assert_eq!(driver.stats().executions, 3);
     }
 
-    /// Run the only seed and its calibration, so the next input is past calibration.
+    /// Run the only seed and its calibration, so the next inputs are past calibration.
     fn run_the_seed(driver: &mut Box<dyn Driver>) {
         for _ in 0..=CALIBRATION_RUNS {
             run(driver, Outcome::Ok);
@@ -697,8 +701,8 @@ mod tests {
         run_reaching(driver, &[0]);
         let mut runs = 0;
         loop {
-            let input = next(driver);
-            if input != [seed] {
+            let inputs = next(driver);
+            if inputs != [seed] {
                 return runs;
             }
             coverage::hit(0);
@@ -734,7 +738,7 @@ mod tests {
         assert_eq!(driver.stats().solutions, 2);
     }
 
-    /// Run one input that hits each of `probes` once. Returns its verdict.
+    /// Run inputs that hit each of `probes` once. Returns their verdict.
     fn run_reaching(driver: &mut Box<dyn Driver>, probes: &[usize]) -> Verdict {
         next(driver);
         for &probe in probes {
@@ -772,7 +776,7 @@ mod tests {
         assert_eq!(driver.stats().solutions, 2);
     }
 
-    /// Run one input that hits probe 0 `hits` times. Returns its verdict.
+    /// Run inputs that hit probe 0 `hits` times. Returns their verdict.
     fn run_hitting(driver: &mut Box<dyn Driver>, hits: usize) -> Verdict {
         next(driver);
         for _ in 0..hits {

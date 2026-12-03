@@ -61,6 +61,7 @@ defmodule ExFuzz.Worker do
     * `additional_modules` - instrumented along with the project's, see `ExFuzz.Scope.modules/1`.
     * `timeout` - milliseconds before an input is killed.
     * `target` - fuzzed until it crashes, a budget is spent, or the worker receives `:stop`.
+    * `decoder` - function to decode inputs before they're saved to the corpus.
 
   Pushes `{:ex_fuzz, :started, %{module: module, test: name}}`, the runner's stats, then the
   solution if there is one, then `{:ex_fuzz, :done, stats}`, or `{:ex_fuzz, :error, reason}`
@@ -69,21 +70,30 @@ defmodule ExFuzz.Worker do
   A solution is saved to the test's corpus, and returned with the path it was saved to. Inputs
   that reach new coverage are saved to the test's cache.
   """
-  @spec run(String.t(), context(), [[binary()]], [module()], timeout(), Executor.target()) ::
-          result()
-  def run(encoded, context, seeds, additional_modules, timeout, target) do
+  @spec run(
+          String.t(),
+          context(),
+          [[binary()]],
+          [module()],
+          timeout(),
+          Executor.target(),
+          ([binary()] -> [Corpus.input()])
+        ) :: result()
+  def run(encoded, context, seeds, additional_modules, timeout, target, decoder) do
     settings = decode_settings(encoded)
     Process.register(self(), __MODULE__)
     forwarder = forwarder(settings)
     send(forwarder, {:ex_fuzz, :started, %{module: context.module, test: context.test}})
 
-    case fuzz(settings, context, seeds, additional_modules, timeout, target, forwarder) do
+    cache = &Corpus.save_cache(context.module, context.test, decoder.(&1))
+
+    case fuzz(settings, seeds, additional_modules, timeout, target, forwarder, cache) do
       {:done, stats} ->
         send(forwarder, {:ex_fuzz, :done, stats})
         :ok
 
       {:solution, solution, stats} ->
-        path = Corpus.save(context.module, context.test, solution.input)
+        path = Corpus.save(context.module, context.test, decoder.(solution.inputs))
         send(forwarder, {:ex_fuzz, :solution, solution})
         send(forwarder, {:ex_fuzz, :done, stats})
         {:solution, solution, path}
@@ -103,12 +113,12 @@ defmodule ExFuzz.Worker do
     :ok
   end
 
-  defp fuzz(settings, context, seeds, additional_modules, timeout, target, forwarder) do
+  defp fuzz(settings, seeds, additional_modules, timeout, target, forwarder, cache) do
     with {:ok, modules} <- scope(additional_modules),
          {:ok, instrumented} <- Instrument.instrument(modules),
          {:ok, engine} <- Engine.new(engine_opts(settings, instrumented, seeds)),
          :ok <- Instrument.load(instrumented.binaries) do
-      writer = cache_writer(context)
+      writer = cache_writer(cache)
 
       runner_opts =
         settings
@@ -122,15 +132,13 @@ defmodule ExFuzz.Worker do
   end
 
   # Saves the runner's new corpus entries to the test's cache.
-  defp cache_writer(context) do
-    spawn_link(fn -> write_cache(context.module, context.test) end)
-  end
+  defp cache_writer(cache), do: spawn_link(fn -> write_cache(cache) end)
 
-  defp write_cache(module, test) do
+  defp write_cache(cache) do
     receive do
       {:ex_fuzz, :corpus, inputs} ->
-        Enum.each(inputs, &Corpus.save_cache(module, test, &1))
-        write_cache(module, test)
+        Enum.each(inputs, cache)
+        write_cache(cache)
 
       {:flush, from} ->
         send(from, :flushed)

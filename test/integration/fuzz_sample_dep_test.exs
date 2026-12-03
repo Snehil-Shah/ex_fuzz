@@ -27,9 +27,12 @@ defmodule ExFuzz.FuzzSampleDepTest do
 
     seeds = for seed <- Keyword.get(opts, :seeds, ["AAAA"]), do: [seed]
 
-    case Worker.run(settings, @context, seeds, [module], 1_000, fn [input] -> target.(input) end) do
-      {:solution, %{input: [input]} = solution, _path} -> %{solution | input: input}
-      :ok -> nil
+    case Worker.run(settings, @context, seeds, [module], 1_000, &target.(hd(&1)), & &1) do
+      {:solution, %{inputs: [input], outcome: outcome}, _path} ->
+        %{input: input, outcome: outcome}
+
+      :ok ->
+        nil
     end
   end
 

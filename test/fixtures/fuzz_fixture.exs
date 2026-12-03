@@ -40,6 +40,10 @@ defmodule ExFuzz.Fixtures.FuzzTest do
     SampleDep.Atoms.leak(data)
   end
 
+  fuzz "finds a bug behind typed inputs", s <- string(), n <- integer(), x <- float() do
+    SampleDep.Typed.check(s, n, x)
+  end
+
   describe "in a describe" do
     fuzz "never crashes", data <- binary(), seeds: ["AAAA"] do
       SampleDep.Classifier.classify(data)

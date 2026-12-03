@@ -124,6 +124,8 @@ defmodule ExFuzz.InstrumentTest do
              <<70_000::32-little>>,
              <<70_001::32>>,
              <<70_001::32-little>>,
+             <<0.75::float>>,
+             <<0.75::float-little>>,
              "type",
              "kind",
              "outer",
@@ -154,7 +156,7 @@ defmodule ExFuzz.InstrumentTest do
   end
 
   test "logs what patterns compare with in every clause" do
-    assert {:ok, %{cmp_sites: 14}} = Instrument.instrument([SampleDep.Patterns])
+    assert {:ok, %{cmp_sites: 15}} = Instrument.instrument([SampleDep.Patterns])
     instrument!([SampleDep.Patterns])
 
     assert SampleDep.Patterns.prefix("GET /") == :get
@@ -173,6 +175,8 @@ defmodule ExFuzz.InstrumentTest do
     assert SampleDep.Patterns.nested({:ok, ["NOT"]}) == {:ok, ["NOT"]}
     assert SampleDep.Patterns.integer(0xCAFEBABE) == :magic
     assert SampleDep.Patterns.integer(1) == 1
+    assert SampleDep.Patterns.float(1.5) == :float
+    assert SampleDep.Patterns.float(2) == 2
     assert SampleDep.Patterns.in_fn(["FN!", "no"]) == [:fn, "no"]
     assert SampleDep.Patterns.in_match("MATCH!") == "!"
     assert_raise MatchError, fn -> SampleDep.Patterns.in_match("NOPE") end
@@ -225,13 +229,15 @@ defmodule ExFuzz.InstrumentTest do
   end
 
   test "logs what guards compare bound variables with" do
-    assert {:ok, %{cmp_sites: 10}} = Instrument.instrument([SampleDep.Guards])
+    assert {:ok, %{cmp_sites: 11}} = Instrument.instrument([SampleDep.Guards])
     instrument!([SampleDep.Guards])
 
     assert SampleDep.Guards.equal("exact") == :exact
     assert SampleDep.Guards.equal("other") == "other"
     assert SampleDep.Guards.integer(70_001) == :big
     assert SampleDep.Guards.integer(1) == 1
+    assert SampleDep.Guards.float(2.5) == :float
+    assert SampleDep.Guards.float(2) == 2
     assert SampleDep.Guards.segment("MAGIC!") == :magic
     assert SampleDep.Guards.segment(<<0xCAFEBABE::32-little>>) == :little
     assert SampleDep.Guards.segment("other") == "other"

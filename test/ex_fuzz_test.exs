@@ -73,6 +73,27 @@ defmodule ExFuzzTest do
     fuzz "has a seed for one input", _left <- binary(), _right <- binary(), seeds: ["a"] do
       :ok
     end
+
+    fuzz "replays typed inputs",
+         s <- string(:ascii),
+         n <- integer(1..10),
+         b <- boolean(),
+         %{to: to},
+         seeds: [{"abc", 5, true}] do
+      send(to, {:ran, s, n, b})
+    end
+
+    fuzz "fails on a typed input", n <- integer(), seeds: [31_337] do
+      raise "boom #{n}"
+    end
+
+    fuzz "has a seed its generator can't give", _n <- integer(1..10), seeds: [11] do
+      :ok
+    end
+
+    fuzz "has no generator", _n <- 5, seeds: [1] do
+      :ok
+    end
   end
 
   import ExFuzz.TestHelpers
@@ -154,15 +175,39 @@ defmodule ExFuzzTest do
              end)
   end
 
-  test "only `name <- binary()` inputs compile, for now" do
+  test "an input is a pattern drawn from a generator" do
     assert_raise ArgumentError, ~r/expected a fuzz input like `data <- binary\(\)`/, fn ->
       Code.compile_string("""
       defmodule ExFuzzTest.BadInput do
         use ExUnit.Case, register: false
         use ExFuzz
-        fuzz "x", n <- integer(), do: n
+        fuzz "x", n, do: n
       end
       """)
+    end
+  end
+
+  test "the body takes each input's decoded value" do
+    run(:"fuzz replays typed inputs", %{to: self()})
+    assert_received {:ran, "abc", 5, true}
+  end
+
+  test "a failure shows the input's value" do
+    error = assert_raise ExFuzz.Error, fn -> run(:"fuzz fails on a typed input") end
+    assert error.message == ~s[got RuntimeError (boom 31337)\nseed:  31337]
+  end
+
+  test "a seed's value must be one its generator can give" do
+    message = "expected a seed value of `_n <- integer(1..10)`, got: 11"
+
+    assert_raise ArgumentError, message, fn ->
+      run(:"fuzz has a seed its generator can't give")
+    end
+  end
+
+  test "an input must come from a generator" do
+    assert_raise ArgumentError, "expected a generator in `_n <- 5`, got: 5", fn ->
+      run(:"fuzz has no generator")
     end
   end
 
@@ -176,7 +221,7 @@ defmodule ExFuzzTest do
     assert error.message == ~s[got RuntimeError (ab)\nseed:  {"a", "b"}]
   end
 
-  test "a seed has one binary per input" do
+  test "a seed has one value per input" do
     message = ~s(seed "a" doesn't match the fuzz test's number of inputs: expected 2, got 1)
 
     assert_raise ArgumentError, message, fn ->

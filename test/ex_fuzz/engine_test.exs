@@ -64,10 +64,24 @@ defmodule ExFuzz.EngineTest do
     assert Engine.cmp_get(1) == [{"b", "a"}, {"b", "b"}]
   end
 
-  test "terms that aren't binaries or integers aren't logged" do
+  test "floats are logged as their 64 bits" do
+    trace_run(3)
+    Engine.cmp_pair(0, 1.5, 2.25)
+    Engine.cmp_const(1, 1.5, 2)
+    Engine.cmp_expected(2, 2, [{[], 1.5}])
+    assert Engine.cmp_get(0) == [{bits(1.5), bits(2.25)}]
+    assert Engine.cmp_get(1) == [{bits(1.5), bits(2.0)}]
+    assert Engine.cmp_get(2) == [{bits(1.5), bits(2.0)}]
+  end
+
+  defp bits(float) do
+    <<bits::64>> = <<float::float>>
+    bits
+  end
+
+  test "terms that aren't binaries or numbers aren't logged" do
     trace_run()
     Engine.cmp_pair(0, :atom, %{})
-    Engine.cmp_pair(0, 1.5, 2)
     assert Engine.cmp_get(0) == []
   end
 

@@ -25,7 +25,7 @@ defmodule ExFuzz.WorkerTest do
   end
 
   # Settings arrive encoded, as the coordinator hands them over.
-  defp run(settings, target, additional_modules),
+  defp run(settings, target, additional_modules, decoder \\ & &1),
     do:
       Worker.run(
         Worker.encode_settings(settings),
@@ -33,7 +33,8 @@ defmodule ExFuzz.WorkerTest do
         [["AAAA"]],
         additional_modules,
         1_000,
-        fn [input] -> target.(input) end
+        fn [input] -> target.(input) end,
+        decoder
       )
 
   test "fuzzes the target, then pushes the solution and :done, in order" do
@@ -41,16 +42,33 @@ defmodule ExFuzz.WorkerTest do
     settings = settings(max_time: 5_000)
 
     assert {:solution,
-            %{input: ["FUZZ" <> _] = input, outcome: {:crash, :error, %RuntimeError{}, _}}, path} =
+            %{inputs: ["FUZZ" <> _] = inputs, outcome: {:crash, :error, %RuntimeError{}, _}},
+            path} =
              run(settings, &SampleDep.ClauseChain.check/1, [SampleDep.ClauseChain])
 
-    assert {path, input} in Corpus.load(SomeTest, :"fuzz something"), "saved to the corpus"
+    assert {path, inputs} in Corpus.load(SomeTest, :"fuzz something"), "saved to the corpus"
 
     origin = self()
     started = %{module: SomeTest, test: :"fuzz something"}
     assert_receive {:message, ^origin, {:ex_fuzz, :started, ^started}}
-    assert_receive {:message, ^origin, {:ex_fuzz, :solution, %{input: ["FUZZ" <> _]}}}
+    assert_receive {:message, ^origin, {:ex_fuzz, :solution, %{inputs: ["FUZZ" <> _]}}}
     assert_receive {:message, ^origin, {:ex_fuzz, :done, %{engine: %{solutions: 1}}}}
+  end
+
+  test "caches inputs that reach new coverage" do
+    restore_on_exit(SampleDep.ClauseChain)
+    decoder = fn [input] -> [byte_size(input)] end
+
+    run(
+      settings(max_execs: 2_000),
+      &SampleDep.ClauseChain.check/1,
+      [SampleDep.ClauseChain],
+      decoder
+    )
+
+    cached = Corpus.load_cache(SomeTest, :"fuzz something")
+    assert cached != []
+    assert Enum.all?(cached, &match?({_path, [size]} when is_integer(size), &1))
   end
 
   test "pushes stats while fuzzing, and :done when a budget is spent" do

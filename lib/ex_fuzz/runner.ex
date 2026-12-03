@@ -9,7 +9,7 @@ defmodule ExFuzz.Runner do
 
   @default_refresh_interval 1_000
 
-  @type solution :: %{input: [binary()], outcome: Executor.outcome()}
+  @type solution :: %{inputs: [binary()], outcome: Executor.outcome()}
   @type stats :: %{engine: Engine.stats(), elapsed_ms: non_neg_integer()}
   @type result :: {:done, stats()} | {:solution, solution(), stats()}
   @type budget :: {:max_execs, non_neg_integer()} | {:max_time, non_neg_integer()}
@@ -21,12 +21,12 @@ defmodule ExFuzz.Runner do
           | {:refresh_interval, pos_integer()}
 
   @doc """
-  Fuzzes `target` with `engine` until an input crashes or times out,
+  Fuzzes `target` with `engine` until inputs crash or time out,
   a budget is spent, or this process receives `:stop`.
 
   Every `:refresh_interval`, sends `{:ex_fuzz, :stats, stats}` to `:report_to` and new inputs to `:corpus_to`.
 
-  Returns the final stats, with the crashing input if there was one.
+  Returns the final stats, with the crashing inputs if there were any.
 
   Options:
     * `:report_to` (required) - where stats are sent.
@@ -78,15 +78,15 @@ defmodule ExFuzz.Runner do
   end
 
   defp run_input(state) do
-    input = Engine.next(state.engine)
-    outcome = Executor.run(state.target, input, state.executor_opts)
+    inputs = Engine.next(state.engine)
+    outcome = Executor.run(state.target, inputs, state.executor_opts)
     state = %{state | execs: state.execs + 1}
 
     # The first failure ends the run.
     case {outcome, Engine.report(state.engine, engine_outcome(outcome))} do
-      {:ok, :corpus} -> loop(%{state | found: [input | state.found]})
+      {:ok, :corpus} -> loop(%{state | found: [inputs | state.found]})
       {:ok, _verdict} -> loop(state)
-      {_failure, :solution} -> {:solution, %{input: input, outcome: outcome}, close(state)}
+      {_failure, :solution} -> {:solution, %{inputs: inputs, outcome: outcome}, close(state)}
       {_failure, _verdict} -> {:done, close(state)}
     end
   end
