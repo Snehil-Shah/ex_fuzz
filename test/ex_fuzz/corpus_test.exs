@@ -54,6 +54,29 @@ defmodule ExFuzz.CorpusTest do
     assert Corpus.load(__MODULE__, test) == [{path, values}]
   end
 
+  test "writes nested values as their literals", %{test: test} do
+    inputs = [
+      [1, "a", nil],
+      {:ok, -2.5},
+      {1, 2, 3},
+      %{"k" => [true, false], :atom => Date},
+      []
+    ]
+
+    path = Corpus.save(__MODULE__, test, inputs)
+
+    assert File.read!(path) == """
+           ex_fuzz v1
+           [1, "a", nil]
+           {:ok, -2.5}
+           {1, 2, 3}
+           %{:atom => :"Elixir.Date", "k" => [true, false]}
+           []
+           """
+
+    assert Corpus.load(__MODULE__, test) == [{path, inputs}]
+  end
+
   test "writes one literal per input, on its own line", %{test: test} do
     path = Corpus.save(__MODULE__, test, ["left", "right"])
     assert File.read!(path) == ~s(ex_fuzz v1\n"left"\n"right"\n)
@@ -72,7 +95,9 @@ defmodule ExFuzz.CorpusTest do
     for contents <- [
           "input",
           ~s(ex_fuzz v2\n"input"\n),
-          ~s(ex_fuzz v1\n:input\n),
+          ~s(ex_fuzz v1\ninput\n),
+          ~s(ex_fuzz v1\n:ex_fuzz_no_such_atom\n),
+          ~s(ex_fuzz v1\n[1 | 2]\n),
           ~s(ex_fuzz v1\n1 + 1\n),
           ~s(ex_fuzz v1\nSystem.halt\(\)\n)
         ] do

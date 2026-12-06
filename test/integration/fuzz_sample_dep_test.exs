@@ -3,7 +3,7 @@ defmodule ExFuzz.FuzzSampleDepTest do
 
   import ExFuzz.TestHelpers
 
-  alias ExFuzz.{Coordinator, Worker}
+  alias ExFuzz.{Coordinator, Generators, Worker}
 
   @context %{module: FuzzSampleDepTest, test: :"fuzz something"}
 
@@ -12,9 +12,11 @@ defmodule ExFuzz.FuzzSampleDepTest do
     on_exit(fn -> clear_corpus(FuzzSampleDepTest) end)
   end
 
-  # Fuzzes `target` from `:seeds` for up to `:budget` runs.
+  # Fuzzes `target` on values of `:generator`, from `:seeds`, for up to `:budget` runs.
   defp find(target, module, opts \\ []) do
     restore_on_exit(module)
+    generator = Keyword.get(opts, :generator, Generators.binary())
+    decode = &Generators.__decode__(generator, &1)
 
     settings =
       Worker.encode_settings(
@@ -25,11 +27,17 @@ defmodule ExFuzz.FuzzSampleDepTest do
         max_execs: Keyword.get(opts, :budget, 200_000)
       )
 
-    seeds = for seed <- Keyword.get(opts, :seeds, ["AAAA"]), do: [seed]
+    seeds =
+      for seed <- Keyword.get(opts, :seeds, ["AAAA"]) do
+        {:ok, parts} = Generators.__encode__(generator, seed)
+        parts
+      end
 
-    case Worker.run(settings, @context, seeds, [module], 1_000, &target.(hd(&1)), & &1) do
-      {:solution, %{inputs: [input], outcome: outcome}, _path} ->
-        %{input: input, outcome: outcome}
+    target = &target.(decode.(&1))
+
+    case Worker.run(settings, @context, seeds, [module], 1_000, target, &[decode.(&1)]) do
+      {:solution, %{inputs: inputs, outcome: outcome}, _path} ->
+        %{input: decode.(inputs), outcome: outcome}
 
       :ok ->
         nil
@@ -99,6 +107,14 @@ defmodule ExFuzz.FuzzSampleDepTest do
   test "finds a bug behind an integer in a case" do
     assert %{input: <<0xCAFEBABE::32-little, _::binary>>} =
              find(&SampleDep.IntegerCase.check/1, SampleDep.IntegerCase, budget: 1_000)
+  end
+
+  test "finds a bug behind a list element" do
+    assert %{input: [_, _, 0xC0FFEE | _]} =
+             find(&SampleDep.ListElement.check/1, SampleDep.ListElement,
+               generator: Generators.list_of(Generators.integer(), max_length: 4),
+               seeds: [[]]
+             )
   end
 
   test "finds an infinite loop" do

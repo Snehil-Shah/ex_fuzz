@@ -94,6 +94,17 @@ defmodule ExFuzzTest do
     fuzz "has no generator", _n <- 5, seeds: [1] do
       :ok
     end
+
+    fuzz "replays composite inputs",
+         {s, n} <- tuple({string(:ascii), integer(1..10)}),
+         tag <- member_of([:a, :b]),
+         numbers <- list_of(integer(1..9), max_length: 3),
+         words <- list_of(string(), max_length: 3),
+         choice <- one_of([boolean(), string()]),
+         %{to: to},
+         seeds: [{{"abc", 5}, :b, [1, 2], ["hi", "yo"], "x"}] do
+      send(to, {:ran, s, n, tag, numbers, words, choice})
+    end
   end
 
   import ExFuzz.TestHelpers
@@ -190,6 +201,11 @@ defmodule ExFuzzTest do
   test "the body takes each input's decoded value" do
     run(:"fuzz replays typed inputs", %{to: self()})
     assert_received {:ran, "abc", 5, true}
+  end
+
+  test "a composite input decodes from its own byte parts" do
+    run(:"fuzz replays composite inputs", %{to: self()})
+    assert_received {:ran, "abc", 5, :b, [1, 2], ["hi", "yo"], "x"}
   end
 
   test "a failure shows the input's value" do

@@ -5,8 +5,11 @@ defmodule ExFuzz.Generators.Float do
 
   @behaviour ExFuzz.Generators.Type
 
+  @type params :: {low :: float(), high :: float()}
+
   # Takes the first 8 bytes, little-endian, zero-padded. Folds a value outside the bounds into them.
   @impl true
+  @spec decode(params(), binary()) :: float()
   def decode({low, high}, bytes) do
     <<bits::little-64>> = binary_part(bytes <> <<0::64>>, 0, 8)
     <<sign::1, exponent::11, fraction::52>> = <<bits::64>>
@@ -22,6 +25,7 @@ defmodule ExFuzz.Generators.Float do
   end
 
   @impl true
+  @spec encode(params(), term()) :: {:ok, binary()} | :error
   def encode({low, high}, x) when is_float(x) and x >= low and x <= high,
     do: {:ok, <<x::float-little>>}
 

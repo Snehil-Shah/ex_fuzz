@@ -86,6 +86,8 @@ defmodule ExFuzz.MixProject do
       # Examples.
       # {:jason, "~> 1.4", only: [:dev, :test]},
       {:earmark_parser, "~> 1.4", only: [:dev, :test]},
+      {:statistex, "~> 1.0", only: [:dev, :test]},
+      {:elixir_uuid, "~> 1.2", only: [:dev, :test]},
       # Fixture projects.
       {:sample_dep, path: "test/fixtures/sample_dep", only: :test}
     ]

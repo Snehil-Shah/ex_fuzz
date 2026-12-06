@@ -95,6 +95,20 @@ defmodule ExFuzz.CoordinatorTest do
     assert output =~ "file:  #{path}\n"
   end
 
+  test "fuzzes composite inputs, and saves their values" do
+    {_done, output} =
+      with_node_io(fn ->
+        task = coordinate_at(~s(fuzz "finds a bug behind composite inputs"), max_execs: 100_000)
+        assert {:done, %{engine: %{solutions: 1}}} = await(task)
+      end)
+
+    inputs = [{"open sesame", 31_337}, 2.5]
+    test = :"fuzz finds a bug behind composite inputs"
+    assert [{path, ^inputs}] = Corpus.load(Fixtures.FuzzTest, test)
+    assert output =~ ~s(input: {{"open sesame", 31337}, 2.5}\n)
+    assert output =~ "file:  #{path}\n"
+  end
+
   test "saves inputs that reach new coverage to the cache" do
     # Far too short to find the bug, long enough to reach new coverage.
     with_node_io(fn ->

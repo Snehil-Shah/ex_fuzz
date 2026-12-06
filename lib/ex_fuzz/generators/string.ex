@@ -5,6 +5,9 @@ defmodule ExFuzz.Generators.String do
 
   @behaviour ExFuzz.Generators.Type
 
+  @type kind :: :utf8 | :ascii | :printable | :alphanumeric
+  @type params :: {kind(), min :: non_neg_integer(), max :: non_neg_integer() | :infinity}
+
   @ascii_chars ?\s..?~
   @alphanumeric_chars "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
   @printable_chars ~c"\n\r\t\v\b\f\e\d\a"
@@ -12,24 +15,42 @@ defmodule ExFuzz.Generators.String do
 
   # Keeps characters of the kind, and folds any other byte into one.
   @impl true
-  def decode(kind, bytes), do: decode(bytes, kind, [])
+  @spec decode(params(), binary()) :: String.t()
+  def decode({kind, min, max}, bytes) do
+    chars = chars(bytes, kind, [])
+    count = length(chars)
+
+    chars =
+      cond do
+        count > max -> Enum.take(chars, max)
+        count < min -> chars ++ List.duplicate(fold(kind, 0), min - count)
+        true -> chars
+      end
+
+    IO.iodata_to_binary(chars)
+  end
 
   @impl true
-  def encode(kind, value) do
+  @spec encode(params(), term()) :: {:ok, binary()} | :error
+  def encode({kind, min, max}, value) do
     if is_binary(value) and String.valid?(value) and
-         Enum.all?(String.to_charlist(value), &char?(kind, &1)),
+         fits?(String.to_charlist(value), kind, min, max),
        do: {:ok, value},
        else: :error
   end
 
-  defp decode(<<char::utf8, rest::binary>>, kind, acc) do
+  defp fits?(chars, kind, min, max),
+    do: length(chars) >= min and length(chars) <= max and Enum.all?(chars, &char?(kind, &1))
+
+  # Each character of `bytes`, of the kind.
+  defp chars(<<char::utf8, rest::binary>>, kind, acc) do
     if char?(kind, char),
-      do: decode(rest, kind, [<<char::utf8>> | acc]),
-      else: decode(rest, kind, [fold(kind, char) | acc])
+      do: chars(rest, kind, [<<char::utf8>> | acc]),
+      else: chars(rest, kind, [fold(kind, char) | acc])
   end
 
-  defp decode(<<byte, rest::binary>>, kind, acc), do: decode(rest, kind, [fold(kind, byte) | acc])
-  defp decode(<<>>, _kind, acc), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
+  defp chars(<<byte, rest::binary>>, kind, acc), do: chars(rest, kind, [fold(kind, byte) | acc])
+  defp chars(<<>>, _kind, acc), do: Enum.reverse(acc)
 
   defp char?(:utf8, _char), do: true
   defp char?(:ascii, char), do: char in @ascii_chars

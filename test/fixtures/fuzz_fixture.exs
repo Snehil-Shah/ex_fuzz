@@ -44,6 +44,10 @@ defmodule ExFuzz.Fixtures.FuzzTest do
     SampleDep.Typed.check(s, n, x)
   end
 
+  fuzz "finds a bug behind composite inputs", {s, n} <- tuple({string(), integer()}), x <- float() do
+    SampleDep.Typed.check(s, n, x)
+  end
+
   describe "in a describe" do
     fuzz "never crashes", data <- binary(), seeds: ["AAAA"] do
       SampleDep.Classifier.classify(data)

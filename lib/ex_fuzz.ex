@@ -61,6 +61,7 @@ defmodule ExFuzz do
 
     * `:seeds` - example inputs that fuzzing starts from, part of the seed corpus.
       Each seed is a value, or a tuple of values when the test takes several inputs.
+      Without seeds, fuzzing starts from each generator's default value.
 
   ## Examples
 
@@ -70,8 +71,20 @@ defmodule ExFuzz do
         end
       end
 
-      fuzz "Earmark never crashes", md <- string(:utf8), gfm <- boolean(), seeds: [{"# Hi", true}] do
+      fuzz "Earmark never crashes", md <- string(), gfm <- boolean(), seeds: [{"# Hi", true}] do
         EarmarkParser.as_ast(md, gfm: gfm)
+      end
+
+      fuzz "Statistex never crashes",
+           samples <- list_of(float(), min_length: 1, max_length: 32),
+           seeds: [[1.0, 2.5, 4.0]] do
+        Statistex.statistics(samples)
+      end
+
+      fuzz "UUID never crashes",
+           uuid <- string(:ascii, max_length: 45),
+           seeds: ["550e8400-e29b-41d4-a716-446655440000"] do
+        UUID.info(uuid)
       end
 
   You can start fuzzing the target using `mix fuzz`:
@@ -207,15 +220,18 @@ defmodule ExFuzz do
     end
   end
 
-  defp decode(generators, inputs), do: Enum.zip_with(generators, inputs, &Generators.__decode__/2)
+  defp decode(generators, inputs) do
+    {inputs, []} =
+      Enum.map_reduce(generators, inputs, fn generator, inputs ->
+        {parts, rest} = Enum.split(inputs, Generators.__parts__(generator))
+        {Generators.__decode__(generator, parts), rest}
+      end)
+
+    inputs
+  end
 
   # Empty bytes, encoded.
-  defp default_seed(generators) do
-    for generator <- generators do
-      {:ok, input} = Generators.__encode__(generator, Generators.__decode__(generator, ""))
-      input
-    end
-  end
+  defp default_seed(generators), do: Enum.flat_map(generators, &Generators.__default__/1)
 
   defp seeds!(seeds, generators, clauses) do
     arity = length(generators)
@@ -260,7 +276,7 @@ defmodule ExFuzz do
     results = Enum.zip_with(generators, inputs, &Generators.__encode__/2)
 
     case Enum.find_index(results, &(&1 == :error)) do
-      nil -> {:ok, Enum.map(results, fn {:ok, input} -> input end)}
+      nil -> {:ok, Enum.flat_map(results, fn {:ok, parts} -> parts end)}
       index -> {:error, Enum.at(clauses, index), Enum.at(inputs, index)}
     end
   end

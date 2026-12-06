@@ -8,7 +8,7 @@ defmodule ExFuzz.Corpus do
   @version "ex_fuzz v1"
 
   @typedoc "A fuzz test input."
-  @type input :: binary() | number() | boolean()
+  @type input :: term()
 
   @doc "The test's corpus."
   @spec load(module(), atom()) :: [{Path.t(), [input()]}]
@@ -69,7 +69,29 @@ defmodule ExFuzz.Corpus do
     do: "\"" <> for(<<byte <- input>>, into: "", do: escape(byte)) <> "\""
 
   defp literal(input) when is_float(input), do: Float.to_string(input)
-  defp literal(input) when is_integer(input) or is_boolean(input), do: to_string(input)
+  defp literal(input) when is_integer(input), do: Integer.to_string(input)
+  defp literal(input) when input in [true, false, nil], do: inspect(input)
+
+  defp literal(input) when is_atom(input) do
+    case inspect(input) do
+      ":" <> _ = atom -> atom
+      _module -> ":" <> inspect(Atom.to_string(input))
+    end
+  end
+
+  defp literal(input) when is_list(input),
+    do: "[" <> Enum.map_join(input, ", ", &literal/1) <> "]"
+
+  defp literal(input) when is_tuple(input),
+    do: "{" <> Enum.map_join(Tuple.to_list(input), ", ", &literal/1) <> "}"
+
+  defp literal(input) when is_map(input) do
+    pairs = input |> Map.to_list() |> Enum.sort()
+
+    "%{" <>
+      Enum.map_join(pairs, ", ", fn {key, value} -> literal(key) <> " => " <> literal(value) end) <>
+      "}"
+  end
 
   defp escape(?"), do: ~S(\")
   defp escape(?\\), do: ~S(\\)
@@ -90,15 +112,38 @@ defmodule ExFuzz.Corpus do
       raise "invalid corpus file: #{path}"
     end
 
-    inputs
+    for {:ok, input} <- inputs, do: input
   end
 
   defp decode_literal(literal) do
     case Code.string_to_quoted(literal, existing_atoms_only: true) do
-      {:ok, input} when is_binary(input) or is_number(input) or is_boolean(input) -> input
-      # Negative numbers read as `-` applied to a number.
-      {:ok, {:-, _, [number]}} when is_number(number) -> -number
-      _ -> :error
+      {:ok, quoted} -> value(quoted)
+      {:error, _reason} -> :error
     end
+  end
+
+  defp value(quoted) when is_binary(quoted) or is_number(quoted) or is_atom(quoted),
+    do: {:ok, quoted}
+
+  # Negative numbers read as `-` applied to a number.
+  defp value({:-, _, [number]}) when is_number(number), do: {:ok, -number}
+  defp value(quoted) when is_list(quoted), do: values(quoted)
+
+  defp value({left, right}),
+    do: with({:ok, [left, right]} <- values([left, right]), do: {:ok, {left, right}})
+
+  defp value({:{}, _, elements}),
+    do: with({:ok, elements} <- values(elements), do: {:ok, List.to_tuple(elements)})
+
+  defp value({:%{}, _, pairs}), do: with({:ok, pairs} <- values(pairs), do: {:ok, Map.new(pairs)})
+  defp value(_quoted), do: :error
+
+  defp values(quoted) do
+    Enum.reduce_while(quoted, {:ok, []}, fn quoted, {:ok, acc} ->
+      case value(quoted) do
+        {:ok, value} -> {:cont, {:ok, acc ++ [value]}}
+        :error -> {:halt, :error}
+      end
+    end)
   end
 end
