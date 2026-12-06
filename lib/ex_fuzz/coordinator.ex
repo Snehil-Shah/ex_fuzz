@@ -3,7 +3,7 @@ defmodule ExFuzz.Coordinator do
 
   # Runs a fuzz test in a worker node, a child VM running `mix test`.
 
-  alias ExFuzz.{Config, Runner, Worker}
+  alias ExFuzz.{Config, Runner, Scope, Worker}
 
   @crash_dump_file "erl_crash.dump"
 
@@ -71,10 +71,13 @@ defmodule ExFuzz.Coordinator do
 
   defp elixir_bin(name), do: :filename.join([:code.lib_dir(:elixir), ~c"../../bin", name])
 
-  # Hands peer's own `erl` flags to `elixir --erl`, then runs `mix test` as the program.
+  # Installs the tracer before the test files compile, then runs `mix test`.
+  # NOTE: Hands peer's own `erl` flags to `elixir --erl`.
   defp mix_test(erl_args, test_args) do
     erl_args = Enum.join(erl_args, " ")
-    args = ["--erl", erl_args, elixir_bin(~c"mix"), "test" | test_args]
+    ebin = Path.dirname(:code.which(Scope))
+    tracer = ["-pa", ebin, "-e", "#{inspect(Scope)}.install_tracer()"]
+    args = ["--erl", erl_args] ++ tracer ++ ["-r", elixir_bin(~c"mix"), "test" | test_args]
     Enum.map(args, &to_charlist/1)
   end
 

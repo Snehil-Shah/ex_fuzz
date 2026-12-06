@@ -68,6 +68,26 @@ defmodule ExFuzz.CoordinatorTest do
            "instrumented only in the worker node"
   end
 
+  test "instruments what the fuzz test calls through a helper" do
+    with_node_io(fn ->
+      task = coordinate_at(~s(fuzz "finds the planted bug through a helper"), max_time: 10_000)
+      assert_receive {:ex_fuzz, :solution, %{inputs: ["MAGIC" <> _]}}, 30_000
+      assert {:done, %{engine: %{solutions: 1}}} = await(task)
+    end)
+  end
+
+  test "instruments what the fuzz test calls through a module of the test file" do
+    with_node_io(fn ->
+      task =
+        coordinate_at(~s(fuzz "finds the planted bug through a module of the test file"),
+          max_time: 10_000
+        )
+
+      assert_receive {:ex_fuzz, :solution, %{inputs: ["MAGIC" <> _]}}, 30_000
+      assert {:done, %{engine: %{solutions: 1}}} = await(task)
+    end)
+  end
+
   test "fuzzing starts from the test's saved inputs" do
     Corpus.save(Fixtures.FuzzTest, :"fuzz finds the planted bug", ["MAGIC"])
 

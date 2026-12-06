@@ -5,15 +5,13 @@ defmodule ExFuzz.FuzzSampleDepTest do
 
   alias ExFuzz.{Coordinator, Generators, Worker}
 
-  @context %{module: FuzzSampleDepTest, test: :"fuzz something"}
-
   setup do
-    clear_corpus(FuzzSampleDepTest)
-    on_exit(fn -> clear_corpus(FuzzSampleDepTest) end)
+    clear_corpus(__MODULE__)
+    on_exit(fn -> clear_corpus(__MODULE__) end)
   end
 
   # Fuzzes `target` on values of `:generator`, from `:seeds`, for up to `:budget` runs.
-  defp find(target, module, opts \\ []) do
+  defp find(context, target, module, opts \\ []) do
     restore_on_exit(module)
     generator = Keyword.get(opts, :generator, Generators.binary())
     decode = &Generators.__decode__(generator, &1)
@@ -35,7 +33,7 @@ defmodule ExFuzz.FuzzSampleDepTest do
 
     target = &target.(decode.(&1))
 
-    case Worker.run(settings, @context, seeds, [module], 1_000, target, &[decode.(&1)]) do
+    case Worker.run(settings, context, seeds, 1_000, target, &[decode.(&1)]) do
       {:solution, %{inputs: inputs, outcome: outcome}, _path} ->
         %{input: decode.(inputs), outcome: outcome}
 
@@ -44,49 +42,53 @@ defmodule ExFuzz.FuzzSampleDepTest do
     end
   end
 
-  test "finds a bug behind a byte per clause" do
+  test "finds a bug behind a byte per clause", context do
     assert %{input: "FUZZ" <> _} =
-             find(&SampleDep.ClauseChain.check/1, SampleDep.ClauseChain, budget: 1_000_000)
+             find(context, &SampleDep.ClauseChain.check/1, SampleDep.ClauseChain,
+               budget: 1_000_000
+             )
   end
 
-  test "finds a bug behind a literal in a binary pattern" do
-    assert %{input: "MAGIC" <> _} = find(&SampleDep.Magic.check/1, SampleDep.Magic)
+  test "finds a bug behind a literal in a binary pattern", context do
+    assert %{input: "MAGIC" <> _} = find(context, &SampleDep.Magic.check/1, SampleDep.Magic)
   end
 
-  test "finds a bug past a nesting depth" do
+  test "finds a bug past a nesting depth", context do
     assert %{input: "[[[[[[[[[[[[[[[[[" <> _} =
-             find(&SampleDep.Nesting.check/1, SampleDep.Nesting, budget: 50_000)
+             find(context, &SampleDep.Nesting.check/1, SampleDep.Nesting, budget: 50_000)
   end
 
   # The crashing server logs its error report.
   @tag :capture_log
-  test "finds a crash in another process" do
+  test "finds a crash in another process", context do
     assert %{input: "CALL" <> _, outcome: {:crash, :exit, _, _}} =
-             find(&SampleDep.Server.check/1, SampleDep.Server)
+             find(context, &SampleDep.Server.check/1, SampleDep.Server)
   end
 
-  test "finds a bug behind a checksum" do
+  test "finds a bug behind a checksum", context do
     assert %{input: <<sum::32-little, data::binary>>} =
-             find(&SampleDep.Checksum.check/1, SampleDep.Checksum)
+             find(context, &SampleDep.Checksum.check/1, SampleDep.Checksum)
 
     assert sum == :erlang.phash2(data, 2 ** 32)
   end
 
-  test "finds a bug behind a map key" do
-    assert %{input: input} = find(&SampleDep.MapKey.check/1, SampleDep.MapKey, budget: 100)
+  test "finds a bug behind a map key", context do
+    assert %{input: input} =
+             find(context, &SampleDep.MapKey.check/1, SampleDep.MapKey, budget: 100)
+
     assert input =~ "type"
   end
 
-  test "finds a bug behind a digest comparison" do
+  test "finds a bug behind a digest comparison", context do
     assert %{input: <<digest::binary-size(16), data::binary>>} =
-             find(&SampleDep.Digest.check/1, SampleDep.Digest, budget: 50_000)
+             find(context, &SampleDep.Digest.check/1, SampleDep.Digest, budget: 50_000)
 
     assert digest == :crypto.hash(:md5, data)
   end
 
-  test "finds a bug behind a guard comparing two variables" do
+  test "finds a bug behind a guard comparing two variables", context do
     assert %{input: input} =
-             find(&SampleDep.EqualGuard.check/1, SampleDep.EqualGuard,
+             find(context, &SampleDep.EqualGuard.check/1, SampleDep.EqualGuard,
                budget: 1_000,
                seeds: ["abcdefgh,ijklmnop"]
              )
@@ -94,9 +96,9 @@ defmodule ExFuzz.FuzzSampleDepTest do
     assert [same, same] = String.split(input, ",", parts: 2)
   end
 
-  test "finds a bug behind a repeated variable" do
+  test "finds a bug behind a repeated variable", context do
     assert %{input: input} =
-             find(&SampleDep.Repeated.check/1, SampleDep.Repeated,
+             find(context, &SampleDep.Repeated.check/1, SampleDep.Repeated,
                budget: 1_000,
                seeds: ["abcdefgh,ijklmnop"]
              )
@@ -104,23 +106,23 @@ defmodule ExFuzz.FuzzSampleDepTest do
     assert [same, same] = String.split(input, ",", parts: 2)
   end
 
-  test "finds a bug behind an integer in a case" do
+  test "finds a bug behind an integer in a case", context do
     assert %{input: <<0xCAFEBABE::32-little, _::binary>>} =
-             find(&SampleDep.IntegerCase.check/1, SampleDep.IntegerCase, budget: 1_000)
+             find(context, &SampleDep.IntegerCase.check/1, SampleDep.IntegerCase, budget: 1_000)
   end
 
-  test "finds a bug behind a list element" do
+  test "finds a bug behind a list element", context do
     assert %{input: [_, _, 0xC0FFEE | _]} =
-             find(&SampleDep.ListElement.check/1, SampleDep.ListElement,
+             find(context, &SampleDep.ListElement.check/1, SampleDep.ListElement,
                generator: Generators.list_of(Generators.integer(), max_length: 4),
                budget: 10_000,
                seeds: [[]]
              )
   end
 
-  test "finds an infinite loop" do
+  test "finds an infinite loop", context do
     assert %{input: "L" <> _, outcome: {:timeout, _}} =
-             find(&SampleDep.Loop.check/1, SampleDep.Loop)
+             find(context, &SampleDep.Loop.check/1, SampleDep.Loop)
   end
 
   test "finds a bug that fills the atom table" do

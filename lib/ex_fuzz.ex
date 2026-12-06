@@ -27,7 +27,7 @@ defmodule ExFuzz do
   You can configure this with `:corpus_dir` under the `:ex_fuzz` key of your project config.
   """
 
-  alias ExFuzz.{Corpus, Executor, Generators, Scope, Worker}
+  alias ExFuzz.{Corpus, Executor, Generators, Worker}
 
   # Worker environment settings. Defined by `ExFuzz.Coordinator` when dispatching fuzz workers.
   @worker_env "EX_FUZZ_WORKER"
@@ -92,7 +92,7 @@ defmodule ExFuzz do
       $ mix fuzz test/jason_test.exs:"fuzz Jason never crashes"
   """
   defmacro fuzz(message, input, context \\ quote(do: _), opts \\ [], contents) do
-    define(message, [input, context, opts], contents, __CALLER__)
+    define(message, [input, context, opts], contents)
   end
 
   # More inputs, up to `@max_inputs`.
@@ -101,19 +101,17 @@ defmodule ExFuzz do
 
     @doc false
     defmacro fuzz(message, unquote_splicing(args), contents) do
-      define(message, unquote(args), contents, __CALLER__)
+      define(message, unquote(args), contents)
     end
   end
 
-  defp define(message, args, [do: block], env) do
+  defp define(message, args, do: block) do
     {inputs, rest} = Enum.split_while(args, &match?({:<-, _, [_, _]}, &1))
     inputs = inputs!(inputs, args)
     patterns = for {:<-, _, [pattern, _generator]} <- inputs, do: pattern
     generators = for {:<-, _, [_pattern, generator]} <- inputs, do: generator
     {context, opts} = context_and_opts!(rest)
     opts = Keyword.validate!(opts, seeds: [])
-    # Instrumented along with the project.
-    additional_modules = Scope.modules_called_by(block, env)
     full_context = Macro.var(:context, __MODULE__)
     ExUnit.plural_rule("fuzz", "fuzz")
 
@@ -124,7 +122,6 @@ defmodule ExFuzz do
           unquote(generators),
           unquote(Enum.map(inputs, &Macro.to_string/1)),
           unquote(opts[:seeds]),
-          unquote(additional_modules),
           unquote(full_context),
           fn unquote(patterns) ->
             _ = unquote(block)
@@ -190,7 +187,7 @@ defmodule ExFuzz do
   end
 
   @doc false
-  def __run__(generators, clauses, seeds, additional_modules, context, fun) do
+  def __run__(generators, clauses, seeds, context, fun) do
     timeout = input_timeout(context[:input_timeout])
     generators!(generators, clauses)
     seeds = seeds!(seeds, generators, clauses)
@@ -209,7 +206,7 @@ defmodule ExFuzz do
         cached = saved!(Corpus.load_cache(context.module, context.test), generators, clauses)
         seeds = Enum.uniq(seeds ++ Enum.map(saved ++ cached, &elem(&1, 1)))
         seeds = if seeds == [], do: [default_seed(generators)], else: seeds
-        run_fuzzer(settings, context, seeds, additional_modules, timeout, target, decode)
+        run_fuzzer(settings, context, seeds, timeout, target, decode)
     end
   end
 
@@ -305,8 +302,8 @@ defmodule ExFuzz do
     :ok
   end
 
-  defp run_fuzzer(settings, context, seeds, additional_modules, timeout, target, decode) do
-    case Worker.run(settings, context, seeds, additional_modules, timeout, target, decode) do
+  defp run_fuzzer(settings, context, seeds, timeout, target, decode) do
+    case Worker.run(settings, context, seeds, timeout, target, decode) do
       :ok ->
         :ok
 

@@ -58,7 +58,6 @@ defmodule ExFuzz.Worker do
     * `encoded` - the settings, from `encode_settings/1`.
     * `context` - the running ExUnit context.
     * `seeds` - the inputs fuzzing starts from.
-    * `additional_modules` - instrumented along with the project's, see `ExFuzz.Scope.modules/1`.
     * `timeout` - milliseconds before an input is killed.
     * `target` - fuzzed until it crashes, a budget is spent, or the worker receives `:stop`.
     * `decoder` - function to decode inputs before they're saved to the corpus.
@@ -74,12 +73,11 @@ defmodule ExFuzz.Worker do
           String.t(),
           context(),
           [[binary()]],
-          [module()],
           timeout(),
           Executor.target(),
           ([binary()] -> [Corpus.input()])
         ) :: result()
-  def run(encoded, context, seeds, additional_modules, timeout, target, decoder) do
+  def run(encoded, context, seeds, timeout, target, decoder) do
     settings = decode_settings(encoded)
     Process.register(self(), __MODULE__)
     forwarder = forwarder(settings)
@@ -87,7 +85,7 @@ defmodule ExFuzz.Worker do
 
     cache = &Corpus.save_cache(context.module, context.test, decoder.(&1))
 
-    case fuzz(settings, seeds, additional_modules, timeout, target, forwarder, cache) do
+    case fuzz(settings, context, seeds, timeout, target, forwarder, cache) do
       {:done, stats} ->
         send(forwarder, {:ex_fuzz, :done, stats})
         :ok
@@ -113,8 +111,8 @@ defmodule ExFuzz.Worker do
     :ok
   end
 
-  defp fuzz(settings, seeds, additional_modules, timeout, target, forwarder, cache) do
-    with {:ok, modules} <- scope(additional_modules),
+  defp fuzz(settings, context, seeds, timeout, target, forwarder, cache) do
+    with {:ok, modules} <- scope(context),
          {:ok, instrumented} <- Instrument.instrument(modules),
          {:ok, engine} <- Engine.new(engine_opts(settings, instrumented, seeds)),
          :ok <- Instrument.load(instrumented.binaries) do
@@ -153,8 +151,8 @@ defmodule ExFuzz.Worker do
     end
   end
 
-  defp scope(additional_modules) do
-    case Scope.modules(additional_modules) do
+  defp scope(context) do
+    case Scope.modules(context.module, context.test) do
       [] -> {:error, :nothing_to_instrument}
       modules -> {:ok, modules}
     end

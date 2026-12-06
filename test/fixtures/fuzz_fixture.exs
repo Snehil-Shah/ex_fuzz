@@ -6,6 +6,18 @@ defmodule ExFuzz.Fixtures.FuzzTest do
     SampleDep.Magic.check(data)
   end
 
+  fuzz "finds the planted bug through a helper", data <- binary(), seeds: ["AAAA"] do
+    check(data)
+  end
+
+  defmodule Checker do
+    def check(data), do: SampleDep.Magic.check(data)
+  end
+
+  fuzz "finds the planted bug through a module of the test file", data <- binary(), seeds: ["AAAA"] do
+    Checker.check(data)
+  end
+
   fuzz "reaches new coverage", data <- binary(), seeds: ["AAAA"] do
     SampleDep.ClauseChain.check(data)
   end
@@ -61,4 +73,6 @@ defmodule ExFuzz.Fixtures.FuzzTest do
   test "not a fuzz test" do
     :ok
   end
+
+  defp check(data), do: SampleDep.Magic.check(data)
 end

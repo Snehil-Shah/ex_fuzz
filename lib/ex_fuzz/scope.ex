@@ -3,64 +3,91 @@ defmodule ExFuzz.Scope do
 
   # This module answers: "What to instrument?"
 
-  @doc """
-  The project's instrumentation scope.
+  # The calls compiled from `.exs` files.
+  @trace __MODULE__
 
-  Includes every recursive module call within the project (+ `additional`) and its dependencies.
-  """
-  @spec modules([module()]) :: [module()]
-  def modules(additional) do
+  @doc "The instrumentation scope of the fuzz test `test` of `module`."
+  @spec modules(module(), atom()) :: [module()]
+  def modules(module, test) do
     project = Mix.Project.config()[:app]
     apps = MapSet.delete(MapSet.new([project | Mix.Project.deps_apps()]), :ex_fuzz)
     project_modules = Application.spec(project, :modules) || []
 
     start =
-      for module <- project_modules ++ additional, app(module) in apps, uniq: true, do: module
+      for module <- project_modules ++ called_by_test(module, test),
+          app(module) in apps,
+          uniq: true,
+          do: module
 
     follow(start, MapSet.new(start), apps) |> MapSet.to_list()
   end
 
-  @doc "The modules called by `block`."
-  @spec modules_called_by(Macro.t(), Macro.Env.t()) :: [module()]
-  def modules_called_by(block, env) do
-    {_block, modules} =
-      Macro.prewalk(block, MapSet.new(), fn
-        {{:., _, [module, function]}, _, args} = node, acc
-        when is_atom(function) and is_list(args) ->
-          {node, remote(module, env, acc)}
+  # The modules the fuzz test `test` of `module` calls.
+  defp called_by_test(module, test) do
+    # ExUnit defines each test as a function of the context.
+    caller = {module, {test, 1}}
+    follow_traced([caller], MapSet.new([caller]), MapSet.new())
+  end
 
-        # A capture: its `/` isn't a call, so the walk doesn't go inside (`nil`).
-        {:&, _, [{:/, _, [callee, arity]}]}, acc when is_integer(arity) ->
-          {nil, captured(callee, arity, env, acc)}
+  @doc """
+  Traces the calls compiled from `.exs` files.
 
-        {name, _, args} = node, acc when is_atom(name) and is_list(args) ->
-          {node, imported(env, name, length(args), acc)}
+  Install it in the worker node before `mix test` compiles the test files.
+  """
+  @spec install_tracer() :: :ok
+  def install_tracer do
+    :ets.new(@trace, [:named_table, :public, :bag, write_concurrency: true])
+    Code.put_compiler_option(:tracers, [__MODULE__ | Code.get_compiler_option(:tracers)])
+    :ok
+  end
 
-        node, acc ->
-          {node, acc}
+  @doc false
+  # Only calls from functions are kept, as a module's body runs during compilation.
+  def trace({kind, _meta, module, _name, _arity}, %{function: {_, _}} = env)
+      when kind in [:remote_function, :imported_function],
+      do: record(env, module)
+
+  def trace({:local_function, _meta, name, arity}, %{function: {_, _}} = env),
+    do: record(env, {name, arity})
+
+  def trace(_event, _env), do: :ok
+
+  defp record(env, callee) do
+    if Path.extname(env.file) == ".exs",
+      do: :ets.insert(@trace, {{env.module, env.function}, callee})
+
+    :ok
+  end
+
+  defp follow_traced([], _seen, called), do: called |> MapSet.to_list() |> Enum.sort()
+
+  defp follow_traced([{module, function} | rest], seen, called) do
+    {next, called} =
+      Enum.reduce(traced_calls(module, function), {[], called}, fn
+        {_name, _arity} = local, {next, called} ->
+          {[{module, local} | next], called}
+
+        callee, {next, called} ->
+          case traced_functions(callee) do
+            [] -> {next, MapSet.put(called, callee)}
+            functions -> {Enum.map(functions, &{callee, &1}) ++ next, called}
+          end
       end)
 
-    modules |> MapSet.to_list() |> Enum.sort()
+    next = next |> Enum.uniq() |> Enum.reject(&MapSet.member?(seen, &1))
+    follow_traced(rest ++ next, MapSet.union(seen, MapSet.new(next)), called)
   end
 
-  defp captured({{:., _, [module, _function]}, _, []}, _arity, env, acc),
-    do: remote(module, env, acc)
+  # What `function` of `module` calls.
+  defp traced_calls(module, function), do: lookup({module, function}, :"$1")
 
-  defp captured({name, _, context}, arity, env, acc) when is_atom(name) and is_atom(context),
-    do: imported(env, name, arity, acc)
+  # The traced functions of `module`.
+  defp traced_functions(module), do: lookup({module, :"$1"}, :_)
 
-  defp captured(_callee, _arity, _env, acc), do: acc
-
-  # `Alias.fun`, expanded as the compiler would.
-  defp remote(module, env, acc) do
-    case Macro.expand(module, env) do
-      module when is_atom(module) -> MapSet.put(acc, module)
-      _variable -> acc
-    end
-  end
-
-  defp imported(env, name, arity, acc) do
-    for {:function, module} <- Macro.Env.lookup_import(env, {name, arity}), into: acc, do: module
+  defp lookup(caller, callee) do
+    if :ets.whereis(@trace) == :undefined,
+      do: [],
+      else: @trace |> :ets.match({caller, callee}) |> List.flatten() |> Enum.uniq()
   end
 
   # `modules`, and every module they call, recursively, that belongs to one of `apps`.

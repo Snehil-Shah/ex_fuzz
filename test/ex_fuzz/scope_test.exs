@@ -4,30 +4,36 @@ defmodule ExFuzz.ScopeTest do
   alias ExFuzz.Scope
   alias SampleDep.Scope.{Captured, Entry, Leaf, Middle}
 
-  test "follows direct calls and captures, recursively, through the dependencies" do
-    assert Enum.sort(Scope.modules([Entry])) == [Captured, Entry, Leaf, Middle]
+  test "follows direct calls and captures, recursively, through the dependencies", context do
+    _ = &Entry.run/1
+    assert Enum.sort(Scope.modules(__MODULE__, context.test)) == [Captured, Entry, Leaf, Middle]
   end
 
-  test "never takes ex_fuzz's own modules, or Elixir's, even when the fuzz test calls them" do
+  test "never takes ex_fuzz's own modules, or Elixir's, even when the fuzz test calls them",
+       context do
     # The fuzzer can't probe itself.
-    assert Scope.modules([ExFuzz.Executor, Enum, :lists]) == []
+    _ = [&ExFuzz.Executor.run/3, &Enum.sort/1, &:lists.reverse/1]
+    assert Scope.modules(__MODULE__, context.test) == []
   end
 
-  test "modules_called_by/2 resolves aliases, imports and captures" do
+  defmodule Checker do
+    def check(data), do: SampleDep.Magic.check(data)
+  end
+
+  test "follows a fuzz test's calls through its file's helpers and modules", context do
     alias SampleDep.ClauseChain, as: P
-    alias SampleDep.Halter
     import SampleDep.Classifier, only: [classify: 1]
 
-    block =
-      quote do
-        P.check(data)
-        classify(data)
-        _ = &Halter.halt/1
-        # A module held in a variable is only known at runtime.
-        module.check(data)
-      end
+    _ = [&P.check/1, &classify/1, &SampleDep.Halter.halt/1, &helper/1, &Checker.check/1]
 
-    called = Scope.modules_called_by(block, __ENV__)
-    assert called == [SampleDep.Classifier, SampleDep.ClauseChain, SampleDep.Halter]
+    assert Enum.sort(Scope.modules(__MODULE__, context.test)) == [
+             SampleDep.Classifier,
+             SampleDep.ClauseChain,
+             SampleDep.Halter,
+             SampleDep.Magic,
+             SampleDep.Nesting
+           ]
   end
+
+  defp helper(data), do: SampleDep.Nesting.check(data)
 end
