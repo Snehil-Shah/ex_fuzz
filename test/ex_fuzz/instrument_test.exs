@@ -129,6 +129,14 @@ defmodule ExFuzz.InstrumentTest do
              "type",
              "kind",
              "outer",
+             <<0xFEEDFACE::32>>,
+             <<0xFEEDFACE::32-little>>,
+             <<-70_000::32>>,
+             <<-70_000::32-little>>,
+             <<-70_000::64>>,
+             <<-70_000::64-little>>,
+             <<2.25::float>>,
+             <<2.25::float-little>>,
              "CASE"
            ]
   end

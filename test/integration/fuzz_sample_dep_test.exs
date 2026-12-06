@@ -113,6 +113,7 @@ defmodule ExFuzz.FuzzSampleDepTest do
     assert %{input: [_, _, 0xC0FFEE | _]} =
              find(&SampleDep.ListElement.check/1, SampleDep.ListElement,
                generator: Generators.list_of(Generators.integer(), max_length: 4),
+               budget: 10_000,
                seeds: [[]]
              )
   end

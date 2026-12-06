@@ -807,6 +807,10 @@ defmodule ExFuzz.Instrument do
   defp tokens({:op, _anno, op, left, right}, tokens) when op in @comparisons,
     do: tokens([left, right], number_tokens(op, left, right, tokens))
 
+  # A number matched against.
+  defp tokens({:integer, _anno, n}, tokens), do: integer_tokens(:==, n, tokens)
+  defp tokens({:float, _anno, x}, tokens), do: float_tokens(x, tokens)
+
   defp tokens(tuple, tokens) when is_tuple(tuple), do: tokens(Tuple.to_list(tuple), tokens)
   defp tokens(list, tokens) when is_list(list), do: Enum.reduce(list, tokens, &tokens/2)
   defp tokens(_other, tokens), do: tokens
@@ -822,24 +826,20 @@ defmodule ExFuzz.Instrument do
   defp number_tokens(_op, _left, _right, tokens), do: tokens
 
   defp integer_tokens(op, n, tokens) do
-    # Pick 4 or 8 bytes, skipping small values (like LibAFL's autotokens).
-    size =
-      cond do
-        n > 0x10000 and n < 0xFFFFFFFF -> 32
-        n > 0x100000001 and n < 0xFFFFFFFFFFFFFFFF -> 64
-        true -> nil
-      end
-
-    if size do
-      for value <- [n | neighbor(op, n)],
-          # Both byte orders, as the comparison doesn't say how the input was decoded.
-          token <- [<<value::size(size)>>, <<value::size(size)-little>>],
-          reduce: tokens,
-          do: (tokens -> [token | tokens])
-    else
-      tokens
-    end
+    for value <- [n | neighbor(op, n)],
+        size <- sizes(n),
+        # Both byte orders, as the comparison doesn't say how the input was decoded.
+        token <- [<<value::size(size)>>, <<value::size(size)-little>>],
+        reduce: tokens,
+        do: (tokens -> [token | tokens])
   end
+
+  # 4 or 8 bytes, skipping small values (like LibAFL's autotokens).
+  defp sizes(n) when n > 0x10000 and n < 0xFFFFFFFF, do: [32]
+  defp sizes(n) when n > 0x100000001 and n < 0xFFFFFFFFFFFFFFFF, do: [64]
+  defp sizes(n) when n < -0x10000 and n >= -0x80000000, do: [32, 64]
+  defp sizes(n) when n < -0x80000000 and n >= -0x8000000000000000, do: [64]
+  defp sizes(_n), do: []
 
   defp float_tokens(x, tokens) when x == 0, do: tokens
   defp float_tokens(x, tokens), do: [<<x::float-little>>, <<x::float>> | tokens]

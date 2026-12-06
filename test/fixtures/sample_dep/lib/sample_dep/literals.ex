@@ -33,4 +33,9 @@ defmodule SampleDep.Literals do
   end
 
   def lookup(map), do: {Map.get(map, "type", "fallback"), map["kind"], get_in(map, ["outer"])}
+
+  def match(0xFEEDFACE), do: :integer
+  def match(-70_000), do: :negative
+  def match([1, 2.25 | _]), do: :float
+  def match(_), do: :other
 end
