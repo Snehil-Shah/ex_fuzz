@@ -24,6 +24,8 @@ end
 
 ExFuzz is well-integrated with ExUnit, so your fuzz tests can run alongside your regular tests and use the seed corpus as an ever-growing regression suite.
 
+ExFuzz uses a state-of-the-art [LibAFL](https://github.com/AFLplusplus/LibAFL) configuration as its underlying fuzzing engine.
+
 ## What is fuzz testing?
 
 Fuzz testing runs your code with a stream of generated inputs, looking for ones that crash it or fail an assertion. Coverage-guided fuzzing watches which code each input reaches and builds on the inputs that reach new code, so it finds edge cases that hand-written tests miss.
@@ -57,7 +59,7 @@ Then run `mix deps.get` to install it from [Hex](https://hex.pm/packages/ex_fuzz
 
 ## Quick start
 
-Fuzz tests run with the rest of your suite under `mix test`. To run only them:
+Fuzz tests, defined with the [`fuzz`](https://hexdocs.pm/ex_fuzz/ExFuzz.html#fuzz/5) macro, run with the rest of your suite under `mix test`. To run only them:
 
 ```sh
 mix test --only fuzz
@@ -72,11 +74,12 @@ mix fuzz test/jason_test.exs:"fuzz Jason never crashes"
 
 Failing inputs are saved as seed corpus to `test/fixtures/fuzz/` and replayed by `mix test` from then on.
 
-See the [full documentation](https://hexdocs.pm/ex_fuzz) for options, configuration and more.
+See the [full documentation](https://hexdocs.pm/ex_fuzz) for API reference, guides, configuration, and more.
 
 ## Resources
 
 * [Documentation](https://hexdocs.pm/ex_fuzz)
+* [Examples](https://github.com/Snehil-Shah/ex_fuzz/tree/main/examples)
 * [Package](https://hex.pm/packages/ex_fuzz)
 * [Releases](https://github.com/Snehil-Shah/ex_fuzz/releases)
 * [Issues](https://github.com/Snehil-Shah/ex_fuzz/issues)

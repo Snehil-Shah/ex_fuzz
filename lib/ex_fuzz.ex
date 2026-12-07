@@ -14,7 +14,7 @@ defmodule ExFuzz do
         end
       end
 
-  Fuzz tests run alongside your regular ExUnit tests,
+  Fuzz tests, defined with `fuzz/5`, run alongside your regular ExUnit tests,
   using the seed corpus as an ever-growing regression suite.
   Run only them with `mix test --only fuzz`.
 
@@ -53,7 +53,7 @@ defmodule ExFuzz do
   Defines a fuzz test with `message`, running its body as the target on generated inputs.
 
   Each input is drawn from a typed generator, like `data <- binary()`.
-  To learn more about the available generators, see `ExFuzz.Generators`.
+  See `ExFuzz.Generators` for all available generators.
 
   The test may also define a pattern, which will be matched against the test context.
 

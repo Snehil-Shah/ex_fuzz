@@ -20,6 +20,8 @@ end
 
 ExFuzz is well-integrated with ExUnit, so your fuzz tests can run alongside your regular tests and use the seed corpus as an ever-growing regression suite.
 
+ExFuzz uses a state-of-the-art [LibAFL](https://github.com/AFLplusplus/LibAFL) configuration as its underlying fuzzing engine.
+
 ## What is fuzz testing?
 
 Fuzz testing runs your code with a stream of generated inputs, looking for ones that crash it or fail an assertion. Coverage-guided fuzzing watches which code each input reaches and builds on the inputs that reach new code, so it finds edge cases that hand-written tests miss.
@@ -72,6 +74,16 @@ To save them elsewhere, see [Configuration](configuration.md).
 
 ## Next steps
 
+* [API Reference](api-reference.html) - start writing your first fuzz test.
 * [Corpus](corpus.md) - seeds, saved inputs and the cache.
 * [Configuration](configuration.md) - options to customize ExFuzz.
-* [GitHub](https://github.com/Snehil-Shah/ex_fuzz) - source code, releases and issues.
+
+## Resources
+
+* [GitHub](https://github.com/Snehil-Shah/ex_fuzz)
+* [Examples](https://github.com/Snehil-Shah/ex_fuzz/tree/main/examples)
+* [Package](https://hex.pm/packages/ex_fuzz)
+* [Releases](https://github.com/Snehil-Shah/ex_fuzz/releases)
+* [Issues](https://github.com/Snehil-Shah/ex_fuzz/issues)
+* [LICENSE](https://github.com/Snehil-Shah/ex_fuzz/blob/main/LICENSE)
+* [The Fuzzing Book](https://www.fuzzingbook.org/)
