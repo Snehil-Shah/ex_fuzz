@@ -85,7 +85,6 @@ jobs:
       - name: Read tag message
         id: notes
         run: |
-          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
           {
             echo "highlights<<EOF"
             if [ "$(git cat-file -t "$GITHUB_REF_NAME")" = tag ]; then
@@ -177,6 +176,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Set version
         run: echo "APP_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
@@ -189,6 +189,11 @@ jobs:
           grep -n "@version \"$APP_VERSION\"" mix.exs
           grep -n "~> $APP_VERSION" README.md
           grep -n "~> $APP_VERSION" guides/overview.md
+
+      - name: Generate changelog
+        run: |
+          sh .github/scripts/changelog.sh > CHANGELOG.md
+          cat CHANGELOG.md
 
       - name: Set up Elixir
         uses: erlef/setup-beam@v1

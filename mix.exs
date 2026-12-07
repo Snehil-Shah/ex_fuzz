@@ -37,6 +37,7 @@ defmodule ExFuzz.MixProject do
         lib
         mix.exs
         README.md
+        CHANGELOG.md
         LICENSE
         checksum-*.exs
         native/engine/src

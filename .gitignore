@@ -1,7 +1,7 @@
 # The directory Mix will write compiled artifacts to.
 /_build/
 
-# If you run "mix test --cover", coverage assets end up here.
+# If you run `mix test --cover`, coverage assets end up here.
 /cover/
 
 # The directory Mix downloads your dependencies sources to.
@@ -16,10 +16,13 @@
 # If the VM crashes, it generates a dump, let's ignore it too.
 erl_crash.dump
 
-# Also ignore archive artifacts (built via "mix archive.build").
+# Also ignore archive artifacts (built via `mix archive.build`).
 *.ez
 
-# Ignore package tarball (built via "mix hex.build").
+# Generated at release by `.github/scripts/changelog.sh`.
+/CHANGELOG.md
+
+# Ignore package tarball (built via `mix hex.build`).
 ex_fuzz-*.tar
 
 # ElixirLS editor cache.
@@ -31,5 +34,5 @@ ex_fuzz-*.tar
 # Rust binary artifacts
 /target/
 
-# Generated at release (via "mix rustler_precompiled.download").
+# Generated at release (via `mix rustler_precompiled.download`).
 /checksum-*.exs
