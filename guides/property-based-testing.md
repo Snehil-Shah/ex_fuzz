@@ -20,7 +20,7 @@ A random binary starts with `"EXF"` about once in 16.7 million tries. A fuzzer s
 
 ## How long do they run?
 
-Property tests are meant to run with every `mix test`: [StreamData](https://github.com/whatyouhide/stream_data) checks 100 inputs per property by default. Fuzzing pays off over minutes or hours, or even days per session, across millions to billions of inputs, so `mix fuzz` runs one fuzz test for as long as you let it, usually on a nightly or weekly schedule. The inputs that fail are then saved as fixtures that `mix test` replays, keeping your tests fast and deterministic.
+Property tests are meant to run with every `mix test`: [StreamData](https://github.com/whatyouhide/stream_data) checks 100 inputs per property by default. Fuzzing pays off over minutes or hours, or even days per session, across millions to billions of inputs, so `mix fuzz` runs one fuzz test for as long as you let it, usually on a nightly or weekly schedule (see the [examples](https://github.com/Snehil-Shah/ex_fuzz/tree/main/examples) for a GitHub Actions workflow). The inputs that fail are then saved as fixtures that `mix test` replays, keeping your tests fast and deterministic.
 
 ## What do they keep?
 
