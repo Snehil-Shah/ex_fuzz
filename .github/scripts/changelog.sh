@@ -7,6 +7,8 @@
 
 set -eu
 
+repo="https://github.com/Snehil-Shah/ex_fuzz"
+
 # Prints a section titled $1 with the list items $2.
 section() {
   if [ -n "$2" ]; then
@@ -55,4 +57,11 @@ for tag in $tags; do
   section "Enhancements" "$enhancements"
   section "Bug fixes" "$fixes"
   section "Performance" "$performance"
+
+  # The first release has no previous tag to compare against.
+  if [ -n "$previous" ]; then
+    printf '\n**Full Changelog**: %s/compare/%s...%s\n' "$repo" "$previous" "$tag"
+  else
+    printf '\n**Full Changelog**: %s/commits/%s\n' "$repo" "$tag"
+  fi
 done
