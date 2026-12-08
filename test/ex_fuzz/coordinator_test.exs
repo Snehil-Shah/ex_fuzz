@@ -149,6 +149,18 @@ defmodule ExFuzz.CoordinatorTest do
     end)
   end
 
+  test "skips cached inputs that no longer fit the fuzz test" do
+    test = :"fuzz never crashes"
+    path = Corpus.save_cache(Fixtures.FuzzTest, test, [123])
+    Corpus.save_cache(Fixtures.FuzzTest, test, ["one", "too many"])
+    File.write!(Path.join(Path.dirname(path), "broken"), "not a corpus file")
+
+    with_node_io(fn ->
+      task = coordinate_at(~s(fuzz "never crashes"), max_execs: 10)
+      assert {:done, %{engine: %{executions: 10}}, 0} = await(task)
+    end)
+  end
+
   test "relays stats while fuzzing" do
     with_node_io(fn ->
       task =

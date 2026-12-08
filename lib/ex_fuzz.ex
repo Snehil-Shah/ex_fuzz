@@ -203,7 +203,7 @@ defmodule ExFuzz do
         replay(seeds, saved, timeout, target, decode)
 
       settings ->
-        cached = saved!(Corpus.load_cache(context.module, context.test), generators, clauses)
+        cached = cached(Corpus.load_cache(context.module, context.test), generators, clauses)
         seeds = Enum.uniq(seeds ++ Enum.map(saved ++ cached, &elem(&1, 1)))
         seeds = if seeds == [], do: [default_seed(generators)], else: seeds
         run_fuzzer(settings, context, seeds, timeout, target, decode)
@@ -267,6 +267,14 @@ defmodule ExFuzz do
           raise "expected a value of `#{clause}` in corpus file #{path}, got: #{inspect(input)}"
       end
     end
+  end
+
+  # Filter out incompatible corpus from cache.
+  defp cached(cached, generators, clauses) do
+    for {path, inputs} <- cached,
+        count?(inputs, length(generators)),
+        {:ok, inputs} <- [encode(generators, clauses, inputs)],
+        do: {path, inputs}
   end
 
   defp encode(generators, clauses, inputs) do

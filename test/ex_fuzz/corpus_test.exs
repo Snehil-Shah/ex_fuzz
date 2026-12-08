@@ -107,6 +107,14 @@ defmodule ExFuzz.CorpusTest do
     end
   end
 
+  test "skips cache files it can't read", %{test: test} do
+    path = Corpus.save_cache(__MODULE__, test, ["kept"])
+    broken = Path.join(Path.dirname(path), "broken")
+    File.write!(broken, ~s(ex_fuzz v1\ninput\n))
+
+    assert Corpus.load_cache(__MODULE__, test) == [{path, ["kept"]}]
+  end
+
   test "loads every input, sorted by file name", %{test: test} do
     saved = for input <- ["a", "b", "c"], do: {Corpus.save(__MODULE__, test, [input]), [input]}
     assert Corpus.load(__MODULE__, test) == Enum.sort(saved)

@@ -12,7 +12,14 @@ defmodule ExFuzz.Corpus do
 
   @doc "The test's corpus."
   @spec load(module(), atom()) :: [{Path.t(), [input()]}]
-  def load(module, test), do: read(dir(Config.get(:corpus_dir), module, test))
+  def load(module, test) do
+    for {path, decoded} <- read(dir(Config.get(:corpus_dir), module, test)) do
+      case decoded do
+        {:ok, inputs} -> {path, inputs}
+        :error -> raise "invalid corpus file: #{path}"
+      end
+    end
+  end
 
   @doc "Saves `inputs` to the test's corpus. Returns its path."
   @spec save(module(), atom(), [input()]) :: Path.t()
@@ -20,7 +27,11 @@ defmodule ExFuzz.Corpus do
 
   @doc "The test's cache."
   @spec load_cache(module(), atom()) :: [{Path.t(), [input()]}]
-  def load_cache(module, test), do: read(dir(Config.get(:cache_dir), module, test))
+  def load_cache(module, test) do
+    # NOTE: Ignore broken corpus files here, as cache is a build artifact, not user managed.
+    for {path, {:ok, inputs}} <- read(dir(Config.get(:cache_dir), module, test)),
+        do: {path, inputs}
+  end
 
   @doc "Saves `inputs` to the test's cache. Returns its path."
   @spec save_cache(module(), atom(), [input()]) :: Path.t()
@@ -42,7 +53,7 @@ defmodule ExFuzz.Corpus do
   defp read(dir) do
     case File.ls(dir) do
       {:ok, files} ->
-        for file <- Enum.sort(files), path = Path.join(dir, file), do: {path, decode!(path)}
+        for file <- Enum.sort(files), path = Path.join(dir, file), do: {path, decode(path)}
 
       {:error, :enoent} ->
         []
@@ -103,16 +114,14 @@ defmodule ExFuzz.Corpus do
   defp escape(byte), do: "\\x" <> Base.encode16(<<byte>>)
 
   # Line endings may be `\r\n` after a git checkout.
-  defp decode!(path) do
+  defp decode(path) do
     [version | lines] = path |> File.read!() |> String.split("\n")
     literals = for line <- lines, line = String.trim_trailing(line, "\r"), line != "", do: line
     inputs = Enum.map(literals, &decode_literal/1)
 
-    if String.trim_trailing(version, "\r") != @version or inputs == [] or :error in inputs do
-      raise "invalid corpus file: #{path}"
-    end
-
-    for {:ok, input} <- inputs, do: input
+    if String.trim_trailing(version, "\r") != @version or inputs == [] or :error in inputs,
+      do: :error,
+      else: {:ok, for({:ok, input} <- inputs, do: input)}
   end
 
   defp decode_literal(literal) do
