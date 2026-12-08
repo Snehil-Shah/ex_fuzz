@@ -28,9 +28,11 @@ ExFuzz uses a state-of-the-art [LibAFL](https://github.com/AFLplusplus/LibAFL) c
 
 ## What is fuzz testing?
 
-Fuzz testing runs your code with a stream of generated inputs, looking for ones that crash it or fail an assertion. Coverage-guided fuzzing watches which code each input reaches and builds on the inputs that reach new code, so it finds edge cases that hand-written tests miss.
+Fuzzing is an effective testing technique that runs your code on carefully generated inputs, mutating each one based on how your code reacts to it (the code it reaches and how often, the values it compares against, how long it runs) into more interesting inputs that explore further, with the eventual goal of crashing or failing your code to find edge cases that hand-written tests miss.
 
-If you're interested in learning more, see [The Fuzzing Book](https://www.fuzzingbook.org/).
+[How is it different from property-based testing?](https://hexdocs.pm/ex_fuzz/property-based-testing.html)
+
+*If you're interested in learning more, see [The Fuzzing Book](https://www.fuzzingbook.org/).*
 
 ## Requirements
 

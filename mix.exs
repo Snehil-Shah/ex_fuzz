@@ -54,7 +54,12 @@ defmodule ExFuzz.MixProject do
     [
       main: "overview",
       source_ref: "v#{@version}",
-      extras: ["guides/overview.md", "guides/corpus.md", "guides/configuration.md"]
+      extras: [
+        "guides/overview.md",
+        "guides/corpus.md",
+        "guides/configuration.md",
+        "guides/property-based-testing.md": [title: "vs Property testing?"]
+      ]
     ]
   end
 
