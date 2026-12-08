@@ -36,7 +36,6 @@ defmodule Mix.Tasks.FuzzTest do
 
     assert_received {:mix_shell, :info, ["fuzz: elapsed: " <> _ = line]}
     assert line =~ ~r/execs: 100 \(\d+\/sec\), corpus: \d+$/
-    assert_received {:mix_shell, :info, ["fuzz: no failures in 100 execs, " <> _]}
   end
 
   test "fuzzes a test by its name, within --max-time" do
@@ -44,8 +43,7 @@ defmodule Mix.Tasks.FuzzTest do
       Fuzz.run(["#{@fixture}:fuzz never crashes", "--max-time", "500"])
     end)
 
-    assert_received {:mix_shell, :info, ["fuzz: no failures in " <> summary]}
-    assert summary =~ ~r/ execs, 0s$/
+    assert_received {:mix_shell, :info, ["fuzz: elapsed: 0s, execs: " <> _]}
   end
 
   test "a failing input fails the test in ExUnit's report" do
@@ -54,8 +52,7 @@ defmodule Mix.Tasks.FuzzTest do
         catch_exit(Fuzz.run(["#{@fixture}:fuzz finds the planted bug", "--max-time", "10000"]))
       end)
 
-    assert exit == {:shutdown, 1}
-    assert_received {:mix_shell, :error, ["fuzz: input failed the test after " <> _]}
+    assert exit == {:shutdown, 2}, "mix test's exit status"
     assert output =~ ~r/got RuntimeError \(magic\)\n\s+input: /
   end
 
@@ -84,13 +81,41 @@ defmodule Mix.Tasks.FuzzTest do
     assert_raise Mix.Error, ~r/Expected a fuzz test/, fn -> Fuzz.run(["test/a.exs"]) end
   end
 
-  test "passes --timeout to the worker node, and exits 1 on a failing input" do
+  test "passes --timeout to the worker node, and exits like mix test on a failing input" do
     with_node_io(fn ->
       assert catch_exit(Fuzz.run(["#{@fixture}:fuzz is slow", "--timeout", "50"])) ==
-               {:shutdown, 1}
+               {:shutdown, 2}
     end)
+  end
 
-    assert_received {:mix_shell, :error, ["fuzz: input failed the test after " <> _]}
+  test "passes --exit-status to the worker node" do
+    with_node_io(fn ->
+      args = [
+        "#{@fixture}:fuzz finds the planted bug",
+        "--max-time",
+        "10000",
+        "--exit-status",
+        "7"
+      ]
+
+      assert catch_exit(Fuzz.run(args)) == {:shutdown, 7}
+    end)
+  end
+
+  test "passes --color and --no-color to the worker node" do
+    {_result, output} =
+      with_node_io(fn ->
+        Fuzz.run(["#{@fixture}:fuzz never crashes", "--max-runs", "10", "--color"])
+      end)
+
+    assert output =~ "\e[", "colored, though captured without colors"
+
+    {_result, output} =
+      with_node_io(fn ->
+        Fuzz.run(["#{@fixture}:fuzz never crashes", "--max-runs", "10", "--no-color"])
+      end)
+
+    refute output =~ "\e["
   end
 
   test "a fuzz test that calls nothing fails" do

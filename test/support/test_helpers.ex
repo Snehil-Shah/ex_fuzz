@@ -45,11 +45,14 @@ defmodule ExFuzz.TestHelpers do
     group_leader = spawn_link(fn -> accept_setopts(string_io) end)
     original = Process.group_leader()
     Process.group_leader(self(), group_leader)
+    ansi_enabled = IO.ANSI.enabled?()
+    Application.put_env(:elixir, :ansi_enabled, false)
 
     result =
       try do
         fun.()
       after
+        Application.put_env(:elixir, :ansi_enabled, ansi_enabled)
         Process.group_leader(self(), original)
       end
 

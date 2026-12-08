@@ -49,7 +49,7 @@ defmodule ExFuzz.CoordinatorTest do
                         }},
                        30_000
 
-        assert {:done, %{engine: %{solutions: 1}}} = await(task)
+        assert {:done, %{engine: %{solutions: 1}}, 2} = await(task)
         input
       end)
 
@@ -72,7 +72,7 @@ defmodule ExFuzz.CoordinatorTest do
     with_node_io(fn ->
       task = coordinate_at(~s(fuzz "finds the planted bug through a helper"), max_time: 10_000)
       assert_receive {:ex_fuzz, :solution, %{inputs: ["MAGIC" <> _]}}, 30_000
-      assert {:done, %{engine: %{solutions: 1}}} = await(task)
+      assert {:done, %{engine: %{solutions: 1}}, 2} = await(task)
     end)
   end
 
@@ -84,7 +84,7 @@ defmodule ExFuzz.CoordinatorTest do
         )
 
       assert_receive {:ex_fuzz, :solution, %{inputs: ["MAGIC" <> _]}}, 30_000
-      assert {:done, %{engine: %{solutions: 1}}} = await(task)
+      assert {:done, %{engine: %{solutions: 1}}, 2} = await(task)
     end)
   end
 
@@ -95,7 +95,7 @@ defmodule ExFuzz.CoordinatorTest do
       # The fixture's seed, then the saved input.
       task = coordinate_at(~s(fuzz "finds the planted bug"), max_execs: 2)
       assert_receive {:ex_fuzz, :solution, %{inputs: ["MAGIC"]}}, 30_000
-      assert {:done, %{engine: %{executions: 2, solutions: 1}}} = await(task)
+      assert {:done, %{engine: %{executions: 2, solutions: 1}}, 2} = await(task)
     end)
   end
 
@@ -103,7 +103,7 @@ defmodule ExFuzz.CoordinatorTest do
     {_done, output} =
       with_node_io(fn ->
         task = coordinate_at(~s(fuzz "finds a bug behind typed inputs"), max_execs: 100_000)
-        assert {:done, %{engine: %{solutions: 1}}} = await(task)
+        assert {:done, %{engine: %{solutions: 1}}, 2} = await(task)
       end)
 
     values = ["open sesame", 31_337, 2.5]
@@ -119,7 +119,7 @@ defmodule ExFuzz.CoordinatorTest do
     {_done, output} =
       with_node_io(fn ->
         task = coordinate_at(~s(fuzz "finds a bug behind composite inputs"), max_execs: 100_000)
-        assert {:done, %{engine: %{solutions: 1}}} = await(task)
+        assert {:done, %{engine: %{solutions: 1}}, 2} = await(task)
       end)
 
     inputs = [{"open sesame", 31_337}, 2.5]
@@ -133,7 +133,7 @@ defmodule ExFuzz.CoordinatorTest do
     # Far too short to find the bug, long enough to reach new coverage.
     with_node_io(fn ->
       task = coordinate_at(~s(fuzz "reaches new coverage"), max_execs: 2_000)
-      assert {:done, %{engine: %{solutions: 0}}} = await(task)
+      assert {:done, %{engine: %{solutions: 0}}, 0} = await(task)
     end)
 
     cached = Corpus.load_cache(Fixtures.FuzzTest, :"fuzz reaches new coverage")
@@ -144,7 +144,7 @@ defmodule ExFuzz.CoordinatorTest do
 
     with_node_io(fn ->
       task = coordinate_at(~s(fuzz "reaches new coverage"), max_execs: seeds)
-      assert {:done, %{engine: %{corpus: corpus}}} = await(task)
+      assert {:done, %{engine: %{corpus: corpus}}, _} = await(task)
       assert corpus in 2..seeds, "cached inputs reach coverage the fixture's seed doesn't"
     end)
   end
@@ -159,7 +159,7 @@ defmodule ExFuzz.CoordinatorTest do
                      30_000
 
       assert_receive {:ex_fuzz, :stats, %{engine: %{executions: _}}}, 30_000
-      assert {:done, %{engine: %{solutions: 0}}} = await(task)
+      assert {:done, %{engine: %{solutions: 0}}, 0} = await(task)
     end)
   end
 
@@ -169,7 +169,7 @@ defmodule ExFuzz.CoordinatorTest do
 
       assert_receive {:ex_fuzz, :stats, _}, 30_000
       send(task.pid, :stop)
-      assert {:done, %{engine: %{solutions: 0}}} = await(task)
+      assert {:done, %{engine: %{solutions: 0}}, 0} = await(task)
     end)
   end
 
@@ -192,7 +192,7 @@ defmodule ExFuzz.CoordinatorTest do
     with_node_io(fn ->
       line = line("SampleDep.Classifier.classify(data)")
       task = coordinate({@fixture, line}, max_execs: 100)
-      assert {:done, %{engine: %{executions: 100}}} = await(task)
+      assert {:done, %{engine: %{executions: 100}}, _} = await(task)
     end)
   end
 
@@ -200,7 +200,7 @@ defmodule ExFuzz.CoordinatorTest do
     with_node_io(fn ->
       task = coordinate({@fixture, "fuzz in a describe never crashes either"}, max_execs: 100)
 
-      assert {:done, %{engine: %{executions: 100}}} = await(task)
+      assert {:done, %{engine: %{executions: 100}}, _} = await(task)
     end)
   end
 
@@ -222,7 +222,7 @@ defmodule ExFuzz.CoordinatorTest do
       task = coordinate_at(~s(fuzz "is slow"), mix_args: ["--timeout", "50"])
 
       assert_receive {:ex_fuzz, :solution, %{outcome: {:timeout, _}}}, 30_000
-      assert {:done, %{engine: %{solutions: 1}}} = await(task)
+      assert {:done, %{engine: %{solutions: 1}}, 2} = await(task)
     end)
   end
 

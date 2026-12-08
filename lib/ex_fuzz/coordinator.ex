@@ -15,8 +15,10 @@ defmodule ExFuzz.Coordinator do
           | {:test, test()}
           | {:mix_args, [String.t()]}
           | Worker.option()
+
+  @type exit_status :: non_neg_integer() | nil
   @type result ::
-          {:done, Runner.stats()}
+          {:done, Runner.stats(), exit_status()}
           | {:error, :stopped | term()}
           | {:not_started, term()}
           | {:node_down, term()}
@@ -77,9 +79,14 @@ defmodule ExFuzz.Coordinator do
     erl_args = Enum.join(erl_args, " ")
     ebin = Path.dirname(:code.which(Scope))
     tracer = ["-pa", ebin, "-e", "#{inspect(Scope)}.install_tracer()"]
-    args = ["--erl", erl_args] ++ tracer ++ ["-r", elixir_bin(~c"mix"), "test" | test_args]
+
+    args =
+      ["--erl", erl_args, color()] ++ tracer ++ ["-r", elixir_bin(~c"mix"), "test" | test_args]
+
     Enum.map(args, &to_charlist/1)
   end
+
+  defp color, do: if(IO.ANSI.enabled?(), do: "--color", else: "--no-color")
 
   defp select({path, line}) when is_integer(line), do: ["#{path}:#{line}"]
   defp select({path, name}), do: [path, "--only", "test:#{name}"]
@@ -87,10 +94,11 @@ defmodule ExFuzz.Coordinator do
   defp await(peer, ref, report_to, started?) do
     receive do
       {:ex_fuzz, :done, stats} ->
-        await_exit(ref, {:done, stats})
+        {:done, stats, await_exit(ref)}
 
       {:ex_fuzz, :error, reason} ->
-        await_exit(ref, {:error, reason})
+        await_exit(ref)
+        {:error, reason}
 
       {:ex_fuzz, kind, _value} = event ->
         send(report_to, event)
@@ -111,11 +119,12 @@ defmodule ExFuzz.Coordinator do
     end
   end
 
-  # Lets `mix test` print its report before the node is stopped.
-  defp await_exit(ref, result) do
+  # Lets `mix test` print its report before the node is stopped. Returns its exit status.
+  defp await_exit(ref) do
     receive do
-      {:DOWN, ^ref, :process, _peer, _reason} -> result
-      :stop -> result
+      {:DOWN, ^ref, :process, _peer, {:exit_status, status}} -> status
+      {:DOWN, ^ref, :process, _peer, _reason} -> nil
+      :stop -> nil
     end
   end
 

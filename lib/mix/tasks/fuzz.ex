@@ -16,6 +16,9 @@ defmodule Mix.Tasks.Fuzz do
     * `--max-runs` - how many inputs to run.
     * `--timeout` - sets the timeout per input, in milliseconds.
     * `--trace` - fuzzes with detailed reporting, ignoring input timeouts.
+    * `--color` - enables color in the output.
+    * `--no-color` - disables color in the output.
+    * `--exit-status` - uses an alternate exit status when an input fails the test (default is 2).
 
   Without `--max-time` or `--max-runs`, fuzzing runs until an input fails the test.
   """
@@ -24,7 +27,14 @@ defmodule Mix.Tasks.Fuzz do
 
   alias ExFuzz.Coordinator
 
-  @switches [max_time: :integer, max_runs: :integer, timeout: :integer, trace: :boolean]
+  @switches [
+    max_time: :integer,
+    max_runs: :integer,
+    timeout: :integer,
+    trace: :boolean,
+    color: :boolean,
+    exit_status: :integer
+  ]
   @refresh_interval 3_000
 
   @impl Mix.Task
@@ -38,7 +48,7 @@ defmodule Mix.Tasks.Fuzz do
     [test: test, refresh_interval: @refresh_interval, mix_args: mix_args(opts)]
     |> Keyword.merge(budget(opts))
     |> fuzz()
-    |> report()
+    |> finish()
   end
 
   defp parse_test!([test]) do
@@ -111,6 +121,9 @@ defmodule Mix.Tasks.Fuzz do
     Enum.flat_map(opts, fn
       {:timeout, timeout} -> ["--timeout", Integer.to_string(timeout)]
       {:trace, true} -> ["--trace"]
+      {:color, true} -> ["--color"]
+      {:color, false} -> ["--no-color"]
+      {:exit_status, status} -> ["--exit-status", Integer.to_string(status)]
       _ -> []
     end)
   end
@@ -133,7 +146,7 @@ defmodule Mix.Tasks.Fuzz do
       {:ex_fuzz, _started_or_solution, _} ->
         progress(pid, ref, last)
 
-      {:DOWN, ^ref, :process, ^pid, {:done, {:done, stats} = result}} ->
+      {:DOWN, ^ref, :process, ^pid, {:done, {:done, stats, _exit_status} = result}} ->
         Mix.shell().info(stats_line(stats, last))
         result
 
@@ -156,37 +169,28 @@ defmodule Mix.Tasks.Fuzz do
       "corpus: #{engine.corpus}"
   end
 
-  # Prints how the run ended.
-  defp report({:done, %{engine: %{solutions: 0} = engine, elapsed_ms: elapsed}}) do
-    Mix.shell().info("fuzz: no failures in #{engine.executions} execs, #{seconds(elapsed)}")
-  end
+  defp finish({:done, _stats, 0}), do: :ok
+  defp finish({:done, %{engine: %{solutions: 0}}, nil}), do: :ok
+  defp finish({:done, _stats, exit_status}), do: exit({:shutdown, exit_status || 2})
 
-  defp report({:done, %{engine: engine, elapsed_ms: elapsed}}) do
-    Mix.shell().error(
-      "fuzz: input failed the test after #{engine.executions} execs, #{seconds(elapsed)}"
-    )
-
-    exit({:shutdown, 1})
-  end
-
-  defp report({:not_started, reason}),
+  defp finish({:not_started, reason}),
     do: Mix.raise("No fuzz target fuzzed (#{ending(reason)})")
 
-  defp report({:node_down, reason}) do
+  defp finish({:node_down, reason}) do
     Mix.raise(
       "The worker node's VM died while fuzzing: #{ending(reason)}. " <>
         "Crash dump: #{Coordinator.crash_dump()}"
     )
   end
 
-  defp report({:error, :nothing_to_instrument}) do
+  defp finish({:error, :nothing_to_instrument}) do
     Mix.raise(
       "Could not fuzz: nothing to instrument. " <>
         "Coverage is limited to your project and its dependencies"
     )
   end
 
-  defp report({:error, reason}), do: Mix.raise("Could not fuzz: #{inspect(reason)}")
+  defp finish({:error, reason}), do: Mix.raise("Could not fuzz: #{inspect(reason)}")
 
   # 128 + N: killed by signal N.
   defp ending({:exit_status, 137}), do: "signal 9, SIGKILL (the OOM killer sends it)"
