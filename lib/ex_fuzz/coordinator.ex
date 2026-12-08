@@ -47,6 +47,7 @@ defmodule ExFuzz.Coordinator do
         connection: :standard_io,
         peer_down: :crash,
         exec: {elixir_bin(~c"elixir"), []},
+        args: [~c"-elixir", ~c"ansi_enabled", to_charlist(IO.ANSI.enabled?())],
         env: [
           {~c"MIX_ENV", ~c"test"},
           {~c"EX_FUZZ_WORKER", to_charlist(Worker.encode_settings(settings))},
@@ -80,13 +81,9 @@ defmodule ExFuzz.Coordinator do
     ebin = Path.dirname(:code.which(Scope))
     tracer = ["-pa", ebin, "-e", "#{inspect(Scope)}.install_tracer()"]
 
-    args =
-      ["--erl", erl_args, color()] ++ tracer ++ ["-r", elixir_bin(~c"mix"), "test" | test_args]
-
+    args = ["--erl", erl_args] ++ tracer ++ ["-r", elixir_bin(~c"mix"), "test" | test_args]
     Enum.map(args, &to_charlist/1)
   end
-
-  defp color, do: if(IO.ANSI.enabled?(), do: "--color", else: "--no-color")
 
   defp select({path, line}) when is_integer(line), do: ["#{path}:#{line}"]
   defp select({path, name}), do: [path, "--only", "test:#{name}"]
