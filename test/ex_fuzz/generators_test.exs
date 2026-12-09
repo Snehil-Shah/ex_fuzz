@@ -163,6 +163,46 @@ defmodule ExFuzz.GeneratorsTest do
     assert Generators.__encode__(member, :z) == :error
   end
 
+  test "a constant takes a part it ignores" do
+    assert Generators.__parts__(constant(:a)) == 1
+    assert Generators.__decode__(constant(:a), [""]) == :a
+    assert Generators.__decode__(constant(:a), [<<1, 2, 3>>]) == :a
+    assert Generators.__encode__(constant(:a), :a) == {:ok, [""]}
+    assert Generators.__encode__(constant(:a), :b) == :error
+  end
+
+  test "positive and non-negative integers, and bytes, are integers in their ranges" do
+    max = 0x7FFF_FFFF_FFFF_FFFF
+
+    for {generator, min, max} <- [
+          {positive_integer(), 1, max},
+          {non_negative_integer(), 0, max},
+          {byte(), 0, 255}
+        ] do
+      assert Generators.__parts__(generator) == 1
+      assert Generators.__decode__(generator, [<<0>>]) in min..max
+
+      assert Generators.__decode__(generator, [<<255, 255, 255, 255, 255, 255, 255, 255>>]) in min..max
+
+      assert {:ok, _} = Generators.__encode__(generator, min)
+      assert {:ok, _} = Generators.__encode__(generator, max)
+      assert Generators.__encode__(generator, min - 1) == :error
+    end
+  end
+
+  test "nullable gives the generator's values or nil" do
+    maybe = nullable(integer())
+    assert Generators.__parts__(maybe) == 3
+    assert Generators.__decode__(maybe, ["", "", ""]) == 0
+    assert Generators.__decode__(maybe, [<<1>>, <<7>>, ""]) == nil
+
+    assert Generators.__encode__(maybe, nil) ==
+             {:ok, [<<1::signed-little-64>>, <<0::signed-little-64>>, ""]}
+
+    assert Generators.__encode__(maybe, 7) ==
+             {:ok, [<<0::signed-little-64>>, <<7::signed-little-64>>, ""]}
+  end
+
   test "a tuple or fixed map takes a byte part per element, in order" do
     pair = tuple({integer(), string()})
     assert Generators.__parts__(pair) == 2
@@ -218,7 +258,7 @@ defmodule ExFuzz.GeneratorsTest do
     assert Generators.__encode__(generator, :none) == :error
   end
 
-  test "a list takes a count part, then a slot of parts per element" do
+  test "a list of elements takes a count part, then a slot of parts per element" do
     list = list_of(string(), max_length: 3)
     assert Generators.__parts__(list) == 4
     assert Generators.__decode__(list, [<<2>>, "a", "b", "c"]) == ["a", "b"]
@@ -241,6 +281,15 @@ defmodule ExFuzz.GeneratorsTest do
            ]
   end
 
+  test "a fixed list takes a byte part per element" do
+    list = fixed_list([integer(), string()])
+    assert Generators.__parts__(list) == 2
+    assert Generators.__decode__(list, [<<5>>, "hi"]) == [5, "hi"]
+    assert Generators.__encode__(list, [5, "hi"]) == {:ok, [<<5::signed-little-64>>, "hi"]}
+    assert Generators.__encode__(list, [5]) == :error
+    assert Generators.__encode__(list, {5, "hi"}) == :error
+  end
+
   test "composite values decode from any parts, and back" do
     generator =
       tuple({
@@ -250,7 +299,8 @@ defmodule ExFuzz.GeneratorsTest do
         list_of(float(), max_length: 2),
         list_of(string(:ascii), max_length: 2),
         optional_map(%{a: integer(), b: string()}, [:b]),
-        map_of(string(:alphanumeric), boolean(), max_length: 2)
+        map_of(string(:alphanumeric), boolean(), max_length: 2),
+        fixed_list([constant(:c), nullable(byte())])
       })
 
     for bytes <- byte_strings() do
@@ -284,6 +334,9 @@ defmodule ExFuzz.GeneratorsTest do
     assert_raise ArgumentError, fn -> fixed_map(%{self() => integer()}) end
     assert_raise ArgumentError, fn -> member_of([]) end
     assert_raise ArgumentError, fn -> member_of([self()]) end
+    assert_raise ArgumentError, fn -> constant([self()]) end
+    assert_raise ArgumentError, fn -> fixed_list([integer(), 1]) end
+    assert_raise ArgumentError, fn -> nullable(1) end
     assert_raise ArgumentError, fn -> optional_map(%{a: integer()}, [:b]) end
     assert_raise ArgumentError, fn -> map_of(string(), integer()) end
 
