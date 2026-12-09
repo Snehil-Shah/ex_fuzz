@@ -10,6 +10,11 @@ The `:seeds` you give a fuzz test are example inputs. `mix test` runs each of th
 fuzz "Jason never crashes", data <- binary(), seeds: ["{}", "[1]"] do
 ```
 
+> #### What makes a good seed? {: .tip}
+>
+> Use multiple small and distinct inputs as your initial seeds.
+> Since mutation starts from them, a few short inputs that each show one feature reach more code, sooner, than one big input that has them all.
+
 ## Saved inputs
 
 When `mix fuzz` finds an input that fails the test, it saves it as seed corpus to [`:corpus_dir`](configuration.md#options):
