@@ -348,6 +348,22 @@ defmodule ExFuzz.InstrumentTest do
     assert Instrument.instrument([module]) == {:error, {:no_debug_info, module}}
   end
 
+  # The VM logs the failed on_load.
+  @tag :capture_log
+  @tag :tmp_dir
+  test "load leaves a module that can't be reloaded running uninstrumented", %{tmp_dir: dir} do
+    # Its on_load succeeds only once, as a NIF library loads only once.
+    module = erlang_module!(dir, erlang_fixture("instrument_on_load.erl"))
+    on_exit(fn -> :persistent_term.erase({module, :loaded}) end)
+    {:module, ^module} = :code.ensure_loaded(module)
+
+    {:ok, %{binaries: binaries}} = Instrument.instrument([module, SampleDep.Classifier])
+    restore_on_exit([SampleDep.Classifier])
+
+    assert Instrument.load(binaries) == :ok
+    assert module.value() == :original
+  end
+
   # The VM also logs the refusal.
   @tag :capture_log
   test "load reports a module the VM refuses to load" do
