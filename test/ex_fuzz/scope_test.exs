@@ -16,6 +16,11 @@ defmodule ExFuzz.ScopeTest do
     assert Scope.modules(__MODULE__, context.test) == []
   end
 
+  test "leaves out skipped modules but still follows their calls", context do
+    _ = &Entry.run/1
+    assert Enum.sort(Scope.modules(__MODULE__, context.test, [Middle])) == [Captured, Entry, Leaf]
+  end
+
   defmodule Checker do
     def check(data), do: SampleDep.Magic.check(data)
   end

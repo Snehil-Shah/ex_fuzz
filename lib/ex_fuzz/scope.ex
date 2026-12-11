@@ -3,12 +3,18 @@ defmodule ExFuzz.Scope do
 
   # This module answers: "What to instrument?"
 
+  alias ExFuzz.Config
+
   # The calls compiled from `.exs` files.
   @trace __MODULE__
 
-  @doc "The instrumentation scope of the fuzz test `test` of `module`."
-  @spec modules(module(), atom()) :: [module()]
-  def modules(module, test) do
+  @doc """
+  The instrumentation scope of the fuzz test `test` of `module`, without the `skip` modules.
+
+  Skipped modules are still followed, so the modules they call stay in scope.
+  """
+  @spec modules(module(), atom(), [module()]) :: [module()]
+  def modules(module, test, skip \\ Config.get(:skip_modules)) do
     project = Mix.Project.config()[:app]
     apps = MapSet.delete(MapSet.new([project | Mix.Project.deps_apps()]), :ex_fuzz)
     project_modules = Application.spec(project, :modules) || []
@@ -19,7 +25,9 @@ defmodule ExFuzz.Scope do
           uniq: true,
           do: module
 
-    follow(start, MapSet.new(start), apps) |> MapSet.to_list()
+    follow(start, MapSet.new(start), apps)
+    |> MapSet.difference(MapSet.new(skip))
+    |> MapSet.to_list()
   end
 
   # The modules the fuzz test `test` of `module` calls.

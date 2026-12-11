@@ -190,6 +190,13 @@ defmodule Mix.Tasks.Fuzz do
     )
   end
 
+  defp finish({:error, {module, :on_load_failure}}) do
+    Mix.raise(
+      "Could not fuzz: couldn't load #{inspect(module)}. " <>
+        "Consider adding it to :skip_modules under :ex_fuzz in mix.exs"
+    )
+  end
+
   defp finish({:error, reason}), do: Mix.raise("Could not fuzz: #{inspect(reason)}")
 
   # 128 + N: killed by signal N.
