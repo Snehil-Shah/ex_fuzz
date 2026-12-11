@@ -84,7 +84,11 @@ defmodule ExFuzz.Instrument do
     end
   end
 
-  @doc "Hot-load instrumented modules, replacing the running code."
+  @doc """
+  Hot-load instrumented modules, replacing the running code.
+
+  A module whose `-on_load` fails on reload, such as a NIF module, keeps running uninstrumented.
+  """
   @spec load([compiled()]) :: :ok | {:error, {module(), term()}}
   def load(compiled) do
     Enum.reduce_while(compiled, :ok, fn {module, filename, binary}, :ok ->
@@ -92,10 +96,19 @@ defmodule ExFuzz.Instrument do
 
       case :code.load_binary(module, filename, binary) do
         {:module, ^module} -> {:cont, :ok}
-        {:error, reason} -> {:halt, {:error, {module, reason}}}
+        {:error, reason} -> loaded_anyway(module, reason)
       end
     end)
   end
+
+  # A NIF library refuses to load twice, so its module's reload fails while the running one stays.
+  defp loaded_anyway(module, :on_load_failure) do
+    if :erlang.module_loaded(module),
+      do: {:cont, :ok},
+      else: {:halt, {:error, {module, :on_load_failure}}}
+  end
+
+  defp loaded_anyway(module, reason), do: {:halt, {:error, {module, reason}}}
 
   defp parallel(items, fun) do
     items
