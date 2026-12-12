@@ -80,8 +80,11 @@ defmodule ExFuzz.Coordinator do
     erl_args = Enum.join(erl_args, " ")
     ebin = Path.dirname(:code.which(Scope))
     tracer = ["-pa", ebin, "-e", "#{inspect(Scope)}.install_tracer()"]
+    stderr = ["-e", "#{inspect(Worker)}.forward_stderr()"]
 
-    args = ["--erl", erl_args] ++ tracer ++ ["-r", elixir_bin(~c"mix"), "test" | test_args]
+    args =
+      ["--erl", erl_args] ++ tracer ++ stderr ++ ["-r", elixir_bin(~c"mix"), "test" | test_args]
+
     Enum.map(args, &to_charlist/1)
   end
 
