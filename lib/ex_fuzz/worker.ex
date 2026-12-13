@@ -111,6 +111,24 @@ defmodule ExFuzz.Worker do
     :ok
   end
 
+  @doc "Sends `:standard_error`'s output through `:user`, the worker node's I/O server."
+  @spec forward_stderr() :: :ok
+  def forward_stderr do
+    user = Process.whereis(:user)
+    relay = spawn(fn -> relay_io(user) end)
+    Process.unregister(:standard_error)
+    Process.register(relay, :standard_error)
+    :ok
+  end
+
+  defp relay_io(user) do
+    receive do
+      {:io_request, _from, _reply_as, _request} = request -> send(user, request)
+    end
+
+    relay_io(user)
+  end
+
   defp fuzz(settings, context, seeds, timeout, target, forwarder, cache) do
     with {:ok, modules} <- scope(context),
          {:ok, instrumented} <- Instrument.instrument(modules),

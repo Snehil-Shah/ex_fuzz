@@ -175,6 +175,16 @@ defmodule ExFuzz.CoordinatorTest do
     end)
   end
 
+  test "relays the worker node's stderr" do
+    {_result, output} =
+      with_node_io(fn ->
+        task = coordinate_at(~s(fuzz "writes to stderr"), max_execs: 10)
+        assert {:done, %{engine: %{executions: 10}}, 0} = await(task)
+      end)
+
+    assert output =~ "é"
+  end
+
   test ":stop sent to the coordinator stops fuzzing" do
     with_node_io(fn ->
       task = coordinate_at(~s(fuzz "never crashes"))

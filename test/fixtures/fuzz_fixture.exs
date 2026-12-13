@@ -31,6 +31,12 @@ defmodule ExFuzz.Fixtures.FuzzTest do
     SampleDep.Classifier.classify(data)
   end
 
+  # `:peer` reads bytes 192-255 in the worker node's raw output as control bytes, and "é" holds one.
+  fuzz "writes to stderr", data <- binary(), seeds: ["AAAA"] do
+    IO.write(:stderr, "é")
+    SampleDep.Classifier.classify(data)
+  end
+
   # Calls only Elixir, which is never instrumented.
   fuzz "has nothing to instrument", data <- binary(), seeds: ["AAAA"] do
     byte_size(data)
