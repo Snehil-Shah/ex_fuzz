@@ -47,6 +47,16 @@ defmodule ExFuzz.ExecutorTest do
     assert Enum.any?(stacktrace, &match?({Process, :sleep, 1, _}, &1))
   end
 
+  test "stack traces leave out the executor's frames" do
+    assert {:crash, :error, _, crash} = run(fn _ -> raise "boom" end)
+    assert {:timeout, timeout} = run(fn _ -> Process.sleep(:infinity) end, "", timeout: 10)
+
+    for stacktrace <- [crash, timeout] do
+      assert stacktrace != []
+      refute Enum.any?(stacktrace, &match?({Executor, _, _, _}, &1))
+    end
+  end
+
   test "processes linked to the input die with it" do
     test = self()
     run(fn _ -> send(test, {:child, spawn_link(fn -> Process.sleep(:infinity) end)}) end)
