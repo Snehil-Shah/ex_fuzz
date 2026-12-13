@@ -90,17 +90,17 @@ defmodule ExFuzz.Instrument do
     Enum.reduce_while(compiled, :ok, fn {module, filename, binary}, :ok ->
       :code.purge(module)
 
-      case :code.load_binary(module, filename, binary) do
-        {:module, ^module} ->
+      result = :code.load_binary(module, filename, binary)
+
+      case {result, :erlang.module_loaded(module)} do
+        {{:module, ^module}, _} ->
           {:cont, :ok}
 
         # NOTE: Skip un-reloadable modules like NIFs.
-        {:error, :on_load_failure} ->
-          if :erlang.module_loaded(module),
-            do: {:cont, :ok},
-            else: {:halt, {:error, {module, :on_load_failure}}}
+        {{:error, :on_load_failure}, true} ->
+          {:cont, :ok}
 
-        {:error, reason} ->
+        {{:error, reason}, _} ->
           {:halt, {:error, {module, reason}}}
       end
     end)
