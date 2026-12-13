@@ -348,6 +348,7 @@ defmodule ExFuzz.InstrumentTest do
     assert Instrument.instrument([module]) == {:error, {:no_debug_info, module}}
   end
 
+  # The VM logs the failed on_load.
   @tag :capture_log
   @tag :tmp_dir
   test "load leaves a module that can't be reloaded running uninstrumented", %{tmp_dir: dir} do
