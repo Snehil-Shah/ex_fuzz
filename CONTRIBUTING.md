@@ -42,4 +42,4 @@ The project uses standard [conventional commits](https://www.conventionalcommits
 
 ## Project conventions
 
-The project favours focused, well-abstracted modules with clear boundaries: keep logic where it belongs and avoid leaking details across modules. Use code annotations like `NOTE:`, `WARNING:`, `TODO:`, and `HACK:` wherever required, so various decisions and action items remain parseable. There aren't any stricter conventions yet, so try to follow what you already see around the codebase.
+The project favours focused, well-abstracted modules with clear boundaries: keep logic where it belongs and avoid leaking details across modules. Use code annotations like `NOTE:`, `WARNING:`, `TODO:`, `FIXME:`, and `HACK:` wherever required, so various decisions and action items remain parseable. There aren't any stricter conventions yet, so try to follow what you already see around the codebase.

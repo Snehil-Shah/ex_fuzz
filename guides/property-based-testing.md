@@ -1,6 +1,6 @@
 # Fuzzing vs property-based testing
 
-> They look similar, but they are designed to do different things.
+> They look syntactically similar, but they are designed to do different things.
 
 Property-based testing is a *sampling-based* approach that checks a property against a fixed number of random inputs to see if it generally holds, usually running alongside your tests in a few seconds. Fuzzing is an *investigative, mission-driven* approach with the goal of crashing or failing your code: it watches how your code reacts to every input, builds on the ones that reach something new, and runs for minutes or hours, or even days, generating inputs that random sampling practically never draws.
 
@@ -15,6 +15,8 @@ def parse(<<"EXF", version, rest::binary>>) when version >= 2 do
 ```
 
 A random binary starts with `"EXF"` about once in 16.7 million tries. A fuzzer sees `parse/1` compare its input against `"EXF"`, puts those bytes into a new input, and reaches the clause within a few inputs.
+
+ExFuzz uses a state-of-the-art [LibAFL](https://github.com/AFLplusplus/LibAFL) configuration as its underlying fuzzing engine for these mutations, feedback loops, and scheduling.
 
 *If you're curious about the techniques fuzzing uses as part of its mutation strategies, see [The Fuzzing Book](https://www.fuzzingbook.org/).*
 

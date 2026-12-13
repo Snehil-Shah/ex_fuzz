@@ -74,7 +74,7 @@ mix fuzz test/jason_test.exs:6
 mix fuzz test/jason_test.exs:"fuzz Jason never crashes"
 ```
 
-Failing inputs are saved as seed corpus to `test/fixtures/fuzz/` and replayed by `mix test` from then on.
+Failing inputs are saved as [seed corpus](https://hexdocs.pm/ex_fuzz/corpus.html#saved-inputs) to `test/fixtures/fuzz/` and replayed by `mix test` from then on.
 
 See the [full documentation](https://hexdocs.pm/ex_fuzz) for API reference, guides, configuration, and more.
 
@@ -85,5 +85,6 @@ See the [full documentation](https://hexdocs.pm/ex_fuzz) for API reference, guid
 * [Package](https://hex.pm/packages/ex_fuzz)
 * [Releases](https://github.com/Snehil-Shah/ex_fuzz/releases)
 * [Issues](https://github.com/Snehil-Shah/ex_fuzz/issues)
+* [Contributing](https://github.com/Snehil-Shah/ex_fuzz/blob/main/CONTRIBUTING.md)
 * [LICENSE](https://github.com/Snehil-Shah/ex_fuzz/blob/main/LICENSE)
 * [The Fuzzing Book](https://www.fuzzingbook.org/)

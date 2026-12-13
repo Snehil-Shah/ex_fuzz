@@ -23,8 +23,8 @@ defmodule ExFuzz do
       $ mix fuzz test/jason_test.exs:6
       $ mix fuzz test/jason_test.exs:"fuzz Jason never crashes"
 
-  Failing inputs are saved as seed corpus to `test/fixtures/fuzz/` and replayed by `mix test` from then on.
-  You can configure this with `:corpus_dir` under the `:ex_fuzz` key of your project config.
+  Failing inputs are saved as [seed corpus](corpus.md#saved-inputs) to `test/fixtures/fuzz/` and replayed by `mix test` from then on.
+  To save them elsewhere, see [Configuration](configuration.md).
   """
 
   alias ExFuzz.{Corpus, Executor, Generators, Worker}
@@ -59,9 +59,20 @@ defmodule ExFuzz do
 
   ## Options
 
-    * `:seeds` - example inputs that fuzzing starts from, part of the seed corpus.
+    * `:seeds` - example inputs that fuzzing starts from, part of the [seed corpus](corpus.md#seeds).
       Each seed is a value, or a tuple of values when the test takes several inputs.
       Without seeds, fuzzing starts from each generator's default value.
+
+  ## Tags
+
+  Fuzz tests take ExUnit's tags, as described in `ExUnit.Case`:
+
+    * `:capture_log` - captures the test's logs, printed only if it fails.
+    * `:skip` - skips the test with the given reason.
+    * `:timeout` - sets the timeout per input, in milliseconds (defaults to `60_000`).
+    * `:tmp_dir` - creates a temporary directory for the test and puts its path in the test context.
+
+  Fuzz tests are tagged with `:fuzz` and take custom tags like any ExUnit test for filtering.
 
   ## Examples
 

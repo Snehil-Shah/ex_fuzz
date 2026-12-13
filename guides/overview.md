@@ -71,7 +71,7 @@ mix fuzz test/jason_test.exs:6
 mix fuzz test/jason_test.exs:"fuzz Jason never crashes"
 ```
 
-Failing inputs are saved as [seed corpus](corpus.md) to `test/fixtures/fuzz/` and replayed by `mix test` from then on.
+Failing inputs are saved as [seed corpus](corpus.md#saved-inputs) to `test/fixtures/fuzz/` and replayed by `mix test` from then on.
 To save them elsewhere, see [Configuration](configuration.md).
 
 ## Next steps
