@@ -89,7 +89,7 @@ jobs:
             echo "highlights<<EOF"
             if [ "$(git cat-file -t "$GITHUB_REF_NAME")" = tag ]; then
               printf '## Highlights\n\n'
-              git tag -l --format='%(contents:subject)%0a%0a%(contents:body)' "$GITHUB_REF_NAME"
+              printf '%s\n' "$(git tag -l --format='%(contents:subject)%0a%0a%(contents:body)' "$GITHUB_REF_NAME")"
             fi
             echo "EOF"
           } >> "$GITHUB_OUTPUT"

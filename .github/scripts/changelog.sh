@@ -38,7 +38,7 @@ for tag in $tags; do
     type=$(printf '%s' "$subject" | sed -nE 's/^([a-z]+)(\([^)]*\))?!?: .+/\1/p')
     [ -n "$type" ] || continue
 
-    description=$(printf '%s' "$subject" | sed -E 's/^[a-z]+(\([^)]*\))?!?: //')
+    description=$(printf '%s' "$subject" | sed -E -e 's/^[a-z]+(\([^)]*\))?!?: //' -e 's/ \(#[0-9]+\)$//')
     item="  * $(printf '%s' "$description" | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }')
 "
 
