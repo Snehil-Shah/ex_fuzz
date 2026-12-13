@@ -48,7 +48,7 @@ defmodule ExFuzz.Executor do
     target.(inputs)
     :ok
   catch
-    kind, reason -> {:crash, kind, reason, __STACKTRACE__}
+    kind, reason -> {:crash, kind, reason, prune(__STACKTRACE__)}
   end
 
   defp outcome(_pid, {:done, outcome}), do: outcome
@@ -63,10 +63,15 @@ defmodule ExFuzz.Executor do
     receive do
       {:DOWN, ^ref, :process, ^pid, reason} ->
         case stacktrace do
-          {:current_stacktrace, stacktrace} -> {:timeout, stacktrace}
+          {:current_stacktrace, stacktrace} -> {:timeout, prune(stacktrace)}
           # It finished right at the deadline.
           nil -> outcome(pid, reason)
         end
     end
   end
+
+  # Ends a stack trace at the target.
+  defp prune([{__MODULE__, _, _, _} | _]), do: []
+  defp prune([frame | rest]), do: [frame | prune(rest)]
+  defp prune([]), do: []
 end
