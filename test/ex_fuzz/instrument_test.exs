@@ -355,12 +355,13 @@ defmodule ExFuzz.InstrumentTest do
     module = erlang_module!(dir, erlang_fixture("instrument_on_load.erl"))
     on_exit(fn -> :persistent_term.erase({module, :loaded}) end)
     {:module, ^module} = :code.ensure_loaded(module)
+    original = module.module_info(:md5)
 
     {:ok, %{binaries: binaries}} = Instrument.instrument([module, SampleDep.Classifier])
     restore_on_exit([SampleDep.Classifier])
 
     assert Instrument.load(binaries) == :ok
-    assert module.value() == :original
+    assert module.module_info(:md5) == original
   end
 
   # The VM also logs the refusal.
