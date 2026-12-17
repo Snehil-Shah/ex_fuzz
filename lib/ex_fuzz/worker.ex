@@ -5,7 +5,7 @@ defmodule ExFuzz.Worker do
   # The coordinator starts that node as `mix test` for one fuzz test.
   # Events are pushed to the coordinator in the origin VM.
 
-  alias ExFuzz.{Corpus, Engine, Executor, Instrument, Runner, Scope}
+  alias ExFuzz.{Config, Corpus, Engine, Executor, Instrument, Runner, Scope}
 
   # libFuzzer's default.
   # TODO: Configurable
@@ -170,7 +170,7 @@ defmodule ExFuzz.Worker do
   end
 
   defp scope(context) do
-    case Scope.modules(context.module, context.test) do
+    case Scope.modules(context.module, context.test, Config.get(:exclude)) do
       [] -> {:error, :nothing_to_instrument}
       modules -> {:ok, modules}
     end

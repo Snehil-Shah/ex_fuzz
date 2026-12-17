@@ -9,6 +9,11 @@ defmodule ExFuzz.ScopeTest do
     assert Enum.sort(Scope.modules(__MODULE__, context.test)) == [Captured, Entry, Leaf, Middle]
   end
 
+  test "never takes excluded modules, or follows calls through them", context do
+    _ = &Entry.run/1
+    assert Enum.sort(Scope.modules(__MODULE__, context.test, [Middle])) == [Captured, Entry]
+  end
+
   test "never takes ex_fuzz's own modules, or Elixir's, even when the fuzz test calls them",
        context do
     # The fuzzer can't probe itself.

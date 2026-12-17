@@ -6,20 +6,30 @@ defmodule ExFuzz.Scope do
   # The calls compiled from `.exs` files.
   @trace __MODULE__
 
-  @doc "The instrumentation scope of the fuzz test `test` of `module`."
-  @spec modules(module(), atom()) :: [module()]
-  def modules(module, test) do
+  @doc """
+  The instrumentation scope of the fuzz test `test` of `module`.
+
+  Modules in `exclude` are never taken, and calls are not followed through them.
+  """
+  @spec modules(module(), atom(), [module()]) :: [module()]
+  def modules(module, test, exclude \\ []) do
     project = Mix.Project.config()[:app]
     apps = MapSet.delete(MapSet.new([project | Mix.Project.deps_apps()]), :ex_fuzz)
     project_modules = Application.spec(project, :modules) || []
+    excluded = MapSet.new(exclude)
 
     start =
       for module <- project_modules ++ called_by_test(module, test),
           app(module) in apps,
+          not MapSet.member?(excluded, module),
           uniq: true,
           do: module
 
-    follow(start, MapSet.new(start), apps) |> MapSet.to_list()
+    # NOTE: Seen from the start, so `follow/3` never takes excluded modules or walks past them.
+    start
+    |> follow(MapSet.union(MapSet.new(start), excluded), apps)
+    |> MapSet.difference(excluded)
+    |> MapSet.to_list()
   end
 
   # The modules the fuzz test `test` of `module` calls.
