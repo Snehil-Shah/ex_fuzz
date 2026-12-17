@@ -92,7 +92,7 @@ jobs:
         if: failure() && steps.fuzz.conclusion == 'failure'
         uses: peter-evans/create-pull-request@v8
         with:
-          branch: fuzz/${{ matrix.name }}
+          branch: fuzz/${{ matrix.name }}/${{ github.run_id }}
           add-paths: test/fixtures/fuzz
           commit-message: "test: add failing fixture for ${{ matrix.name }}"
           title: "test: add failing fixture for ${{ matrix.name }}"
