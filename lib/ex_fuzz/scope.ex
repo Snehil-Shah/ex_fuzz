@@ -28,9 +28,7 @@ defmodule ExFuzz.Scope do
           uniq: true,
           do: module
 
-    start
-    |> follow(MapSet.new(start), apps, excluded)
-    |> MapSet.to_list()
+    follow(start, MapSet.new(start), apps, excluded) |> MapSet.to_list()
   end
 
   # The modules the fuzz test `test` of `module` calls.
