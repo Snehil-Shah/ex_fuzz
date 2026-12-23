@@ -370,4 +370,13 @@ defmodule ExFuzz.InstrumentTest do
     compiled = [{SampleDep.Classifier, ~c"classifier.beam", "not a BEAM file"}]
     assert Instrument.load(compiled) == {:error, {SampleDep.Classifier, :badfile}}
   end
+
+  test "load reloads sticky modules" do
+    {:module, :pg} = :code.ensure_loaded(:pg)
+    assert :code.is_sticky(:pg)
+    original = :pg.module_info(:md5)
+
+    instrument!([:pg])
+    refute :pg.module_info(:md5) == original
+  end
 end

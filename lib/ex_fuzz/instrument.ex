@@ -88,6 +88,8 @@ defmodule ExFuzz.Instrument do
   @spec load([compiled()]) :: :ok | {:error, {module(), term()}}
   def load(compiled) do
     Enum.reduce_while(compiled, :ok, fn {module, filename, binary}, :ok ->
+      # NOTE: The VM refuses to reload sticky modules.
+      :code.unstick_mod(module)
       :code.purge(module)
 
       result = :code.load_binary(module, filename, binary)
