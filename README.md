@@ -24,7 +24,9 @@ end
 
 ExFuzz is well-integrated with ExUnit, so your fuzz tests can run alongside your regular tests and use the seed corpus as an ever-growing regression suite.
 
-ExFuzz uses a state-of-the-art [LibAFL](https://github.com/AFLplusplus/LibAFL) configuration as its underlying fuzzing engine. See [Trophies](https://hexdocs.pm/ex_fuzz/trophies.html) to learn what it's capable of.
+ExFuzz uses a state-of-the-art [LibAFL](https://github.com/AFLplusplus/LibAFL) configuration as its underlying fuzzing engine.
+
+See [Trophies](https://hexdocs.pm/ex_fuzz/trophies.html) to learn what ExFuzz is capable of.
 
 ## What is fuzz testing?
 

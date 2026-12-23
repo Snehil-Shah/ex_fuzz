@@ -8,7 +8,7 @@ Property-based testing is a *sampling-based* approach that checks a property aga
 
 A property test draws each input at random from its generators. A fuzzer watches how your code reacts to each input (the code it reaches and how often, the values it compares against, how long it runs) and mutates the inputs that did something different to explore further.
 
-Because each new input builds on what earlier ones reached, a fuzzer works its way deeper into your code over time, past the nested branches and checks that random inputs rarely get through. Take this clause, for example:
+Because each new input builds on what earlier ones reached, a fuzzer penetrates deeper into your code as its corpus grows, past the nested branches and checks that random inputs rarely get through. Take this clause, for example:
 
 ```elixir
 def parse(<<"EXF", version, rest::binary>>) when version >= 2 do

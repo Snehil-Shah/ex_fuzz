@@ -1,10 +1,10 @@
 # Corpus
 
-A fuzz test's corpus is the set of inputs it keeps. It comes from three places.
+A fuzz test's corpus is the set of inputs it keeps, used as the base for mutation and as a regression suite that grows with each finding. It comes from three places.
 
 ## Seeds
 
-The `:seeds` you give a fuzz test are example inputs. `mix test` runs each of them, and `mix fuzz` runs and uses them as the base for mutation.
+The `:seeds` you give a fuzz test are example inputs. `mix fuzz` runs and uses them as the base for mutation.
 
 ```elixir
 fuzz "Jason never crashes", data <- binary(), seeds: ["{}", "[1]"] do
@@ -17,7 +17,7 @@ fuzz "Jason never crashes", data <- binary(), seeds: ["{}", "[1]"] do
 
 ## Saved inputs
 
-When `mix fuzz` finds an input that fails the test, it saves it as seed corpus to [`:corpus_dir`](configuration.md#options):
+When a run fails, `mix fuzz` saves the failing inputs as seed corpus to [`:corpus_dir`](configuration.md#options):
 
 ```
 ** (ExFuzz.Error) got RuntimeError (boom)
@@ -38,7 +38,7 @@ Each test has its own directory, named after its module and test name. Each file
 
 > #### Commit your corpus {: .tip}
 >
-> Commit your corpus directory with your tests. Every input saved there keeps failing `mix test` until the bug is fixed.
+> Commit your corpus directory with your tests. The inputs saved there keep failing `mix test` until the bug is fixed and keep growing your regression suite.
 
 ## Cache
 

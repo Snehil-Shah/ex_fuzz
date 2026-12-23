@@ -20,7 +20,9 @@ end
 
 ExFuzz is well-integrated with ExUnit, so your fuzz tests can run alongside your regular tests and use the seed corpus as an ever-growing regression suite.
 
-ExFuzz uses a state-of-the-art [LibAFL](https://github.com/AFLplusplus/LibAFL) configuration as its underlying fuzzing engine. See [Trophies](trophies.md) to learn what it's capable of.
+ExFuzz uses a state-of-the-art [LibAFL](https://github.com/AFLplusplus/LibAFL) configuration as its underlying fuzzing engine.
+
+See [Trophies](trophies.md) to learn what ExFuzz is capable of.
 
 ## What is fuzz testing?
 
@@ -76,6 +78,7 @@ To save them elsewhere, see [Configuration](configuration.md).
 
 ## Next steps
 
+* [Getting started](getting-started.md) - setting up your project for fuzzing.
 * [API Reference](api-reference.html) - start writing your first fuzz test.
 * [Corpus](corpus.md) - seeds, saved inputs and the cache.
 * [Configuration](configuration.md) - options to customize ExFuzz.
