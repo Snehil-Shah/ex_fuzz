@@ -170,7 +170,9 @@ defmodule ExFuzz.Worker do
   end
 
   defp scope(context) do
-    case Scope.modules(context.module, context.test, Config.get(:exclude)) do
+    opts = [include: Config.get(:include_modules), exclude: Config.get(:exclude_modules)]
+
+    case Scope.modules(context.module, context.test, opts) do
       [] -> {:error, :nothing_to_instrument}
       modules -> {:ok, modules}
     end

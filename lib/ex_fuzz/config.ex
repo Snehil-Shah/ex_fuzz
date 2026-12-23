@@ -14,13 +14,15 @@ defmodule ExFuzz.Config do
     cache_dir: "_build/ex_fuzz/corpus",
     # Directory to store crash dumps during fuzzing.
     crash_dump_dir: "_build/ex_fuzz",
-    # Modules to never instrument.
-    exclude: []
+    # Additional modules to include for instrumentation.
+    include_modules: [],
+    # Modules to exclude from instrumentation.
+    exclude_modules: []
   ]
 
   @doc "Get configuration value for `key`."
   @spec get(:corpus_dir | :cache_dir | :crash_dump_dir) :: Path.t()
-  @spec get(:exclude) :: [module()]
+  @spec get(:include_modules | :exclude_modules) :: [module()]
   def get(key) do
     (Mix.Project.config()[:ex_fuzz] || [])
     |> Keyword.validate!(@defaults)

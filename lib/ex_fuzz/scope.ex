@@ -9,18 +9,21 @@ defmodule ExFuzz.Scope do
   @doc """
   The instrumentation scope of the fuzz test `test` of `module`.
 
-  Modules in `exclude` are never taken, and calls are not followed through them.
+  Options:
+    * `:include` - additional modules to include for instrumentation.
+    * `:exclude` - modules to exclude from instrumentation.
   """
-  @spec modules(module(), atom(), [module()]) :: [module()]
-  def modules(module, test, exclude \\ []) do
+  @spec modules(module(), atom(), include: [module()], exclude: [module()]) :: [module()]
+  def modules(module, test, opts) do
     project = Mix.Project.config()[:app]
     apps = MapSet.delete(MapSet.new([project | Mix.Project.deps_apps()]), :ex_fuzz)
     project_modules = Application.spec(project, :modules) || []
-    excluded = MapSet.new(exclude)
+    included = Keyword.get(opts, :include, [])
+    excluded = MapSet.new(Keyword.get(opts, :exclude, []) ++ Application.spec(:ex_fuzz, :modules))
 
     start =
-      for module <- project_modules ++ called_by_test(module, test),
-          app(module) in apps,
+      for module <- included ++ project_modules ++ called_by_test(module, test),
+          module in included or app(module) in apps,
           not MapSet.member?(excluded, module),
           uniq: true,
           do: module

@@ -6,19 +6,33 @@ defmodule ExFuzz.ScopeTest do
 
   test "follows direct calls and captures, recursively, through the dependencies", context do
     _ = &Entry.run/1
-    assert Enum.sort(Scope.modules(__MODULE__, context.test)) == [Captured, Entry, Leaf, Middle]
+
+    assert Enum.sort(Scope.modules(__MODULE__, context.test, [])) ==
+             [Captured, Entry, Leaf, Middle]
   end
 
   test "never takes excluded modules, or follows calls through them", context do
     _ = &Entry.run/1
-    assert Enum.sort(Scope.modules(__MODULE__, context.test, [Middle])) == [Captured, Entry]
+    opts = [include: [Middle], exclude: [Middle]]
+    assert Enum.sort(Scope.modules(__MODULE__, context.test, opts)) == [Captured, Entry]
   end
 
-  test "never takes ex_fuzz's own modules, or Elixir's, even when the fuzz test calls them",
-       context do
+  test "takes included modules, and follows their calls", context do
+    assert Enum.sort(Scope.modules(__MODULE__, context.test, include: [Entry, String, :lists])) ==
+             [Captured, Entry, Leaf, Middle, String, :lists]
+  end
+
+  test "never takes ex_fuzz's own modules", context do
     # The fuzzer can't probe itself.
-    _ = [&ExFuzz.Executor.run/3, &Enum.sort/1, &:lists.reverse/1]
-    assert Scope.modules(__MODULE__, context.test) == []
+    _ = &ExFuzz.Executor.run/3
+    assert Scope.modules(__MODULE__, context.test, include: [ExFuzz.Executor]) == []
+  end
+
+  test "never takes Elixir's or OTP's modules unless included", context do
+    _ = [&Enum.sort/1, &:lists.reverse/1]
+    assert Scope.modules(__MODULE__, context.test, []) == []
+    opts = [include: [Enum, :lists]]
+    assert Enum.sort(Scope.modules(__MODULE__, context.test, opts)) == [Enum, :lists]
   end
 
   defmodule Checker do
@@ -31,7 +45,7 @@ defmodule ExFuzz.ScopeTest do
 
     _ = [&P.check/1, &classify/1, &SampleDep.Halter.halt/1, &helper/1, &Checker.check/1]
 
-    assert Enum.sort(Scope.modules(__MODULE__, context.test)) == [
+    assert Enum.sort(Scope.modules(__MODULE__, context.test, [])) == [
              SampleDep.Classifier,
              SampleDep.ClauseChain,
              SampleDep.Halter,
