@@ -141,25 +141,25 @@ defmodule ExFuzzTest do
     assert_received {:context, "x"}
   end
 
-  test "a failed assertion stays an assertion, with the input in front" do
+  test "a failed assertion stays an assertion, with the inputs in front" do
     error = assert_raise ExUnit.AssertionError, fn -> run(:"fuzz fails an assertion") end
     assert error.message == ~s(Assertion with == failed\nseed:  "bad")
     assert {error.left, error.right} == {"bad", "ok"}
   end
 
-  test "any other failure becomes ExFuzz.Error, with the input and the original exception" do
+  test "any other failure becomes ExFuzz.Error, with the inputs and the original exception" do
     error = assert_raise ExFuzz.Error, fn -> run(:"fuzz raises") end
     assert error.message == ~s[got ArgumentError (bad boom)\nseed:  "boom"]
   end
 
-  test "an input killed by a linked process is reported as an exit" do
+  test "an execution killed by a linked process is reported as an exit" do
     error =
       assert_raise ExFuzz.Error, fn -> run(:"fuzz is killed by a linked process") end
 
     assert error.message =~ ~r/\Agot exit from #PID<[\d.]+> \(:boom\)\nseed:  "x"\z/
   end
 
-  test "ExUnit's timeout applies to each input, with ExUnit's tag precedence" do
+  test "ExUnit's timeout applies to each execution, with ExUnit's tag precedence" do
     for {test, timeout} <- [
           "fuzz hangs with a test tag": 10,
           "fuzz inside describe hangs": 20,
@@ -245,7 +245,7 @@ defmodule ExFuzzTest do
     end
   end
 
-  test "a saved input must have as many inputs as the fuzz test takes" do
+  test "a corpus file must have as many inputs as the fuzz test takes" do
     on_exit(fn -> clear_corpus(Examples) end)
     path = Corpus.save(Examples, :"fuzz fails only on a saved input", ["a", "b"])
 

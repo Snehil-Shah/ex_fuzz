@@ -8,7 +8,7 @@ use libafl::{corpus::Testcase, schedulers::TestcasePenalty};
 
 use super::Inputs;
 
-/// Run time in milliseconds times length, favoring small and quick entries.
+/// Execution time in milliseconds times length, favoring small and quick entries.
 #[derive(Debug, Clone)]
 pub(super) struct LenTimePenalty;
 
@@ -43,7 +43,7 @@ mod tests {
     }
 
     #[test]
-    fn multiplies_run_time_in_milliseconds_by_the_inputs_total_length() {
+    fn multiplies_execution_time_in_milliseconds_by_the_inputs_total_length() {
         assert_eq!(
             penalty(&[b"ab", b"cde"], Some(Duration::from_millis(3))),
             15.0
@@ -51,7 +51,7 @@ mod tests {
     }
 
     #[test]
-    fn counts_a_run_time_not_yet_measured_as_one_millisecond() {
+    fn counts_an_execution_time_not_yet_measured_as_one_millisecond() {
         assert_eq!(penalty(&[b"ab", b"cde"], None), 5.0);
     }
 }

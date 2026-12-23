@@ -58,7 +58,7 @@ defmodule ExFuzz.Worker do
     * `encoded` - the settings, from `encode_settings/1`.
     * `context` - the running ExUnit context.
     * `seeds` - the inputs fuzzing starts from.
-    * `timeout` - milliseconds before an input is killed.
+    * `timeout` - milliseconds before an execution is killed.
     * `target` - fuzzed until it crashes, a budget is spent, or the worker receives `:stop`.
     * `decoder` - function to decode inputs before they're saved to the corpus.
 

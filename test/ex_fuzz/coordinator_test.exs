@@ -35,7 +35,7 @@ defmodule ExFuzz.CoordinatorTest do
 
   defp await(task), do: Task.await(task, 30_000)
 
-  test "fuzzes the fuzz target, which fails in ExUnit with the input" do
+  test "fuzzes the fuzz target, which fails in ExUnit with the inputs" do
     original = SampleDep.Magic.module_info(:md5)
 
     {input, output} =

@@ -9,7 +9,7 @@ defmodule ExFuzz.ExecutorTest do
     assert run(fn _ -> :anything end) == :ok
   end
 
-  test "passes the input to the target" do
+  test "passes the inputs to the target" do
     test = self()
     run(fn input -> send(test, {:input, input}) end, "bytes")
     assert_received {:input, "bytes"}
@@ -30,7 +30,7 @@ defmodule ExFuzz.ExecutorTest do
     assert {:crash, :error, :badarg, _} = run(&String.to_integer/1, "not a number")
   end
 
-  test "a linked process that kills the input is an {:EXIT, pid} crash" do
+  test "a linked process that kills the execution is an {:EXIT, pid} crash" do
     assert {:crash, {:EXIT, pid}, :boom, []} =
              run(fn _ ->
                spawn_link(fn -> exit(:boom) end)
@@ -40,7 +40,7 @@ defmodule ExFuzz.ExecutorTest do
     assert is_pid(pid) and pid != self()
   end
 
-  test "a timeout kills the input and reports where it was stuck" do
+  test "a timeout kills the execution and reports where it was stuck" do
     assert {:timeout, stacktrace} =
              run(fn _ -> Process.sleep(:infinity) end, "", timeout: 10)
 
@@ -57,7 +57,7 @@ defmodule ExFuzz.ExecutorTest do
     end
   end
 
-  test "processes linked to the input die with it" do
+  test "processes linked to the execution die with it" do
     test = self()
     run(fn _ -> send(test, {:child, spawn_link(fn -> Process.sleep(:infinity) end)}) end)
 
@@ -74,7 +74,7 @@ defmodule ExFuzz.ExecutorTest do
     refute_receive _, 100
   end
 
-  test "nothing leaks from one input to the next" do
+  test "nothing leaks from one execution to the next" do
     test = self()
     run(fn _ -> Process.put(:leftover, true) end)
     run(fn _ -> send(test, {:leftover, Process.get(:leftover)}) end)
@@ -87,7 +87,7 @@ defmodule ExFuzz.ExecutorTest do
     assert_received {:callers, [^test]}
   end
 
-  test "the input process starts with the configured heap" do
+  test "the execution's process starts with the configured heap" do
     test = self()
     heap = fn _ -> send(test, Process.info(self(), :min_heap_size)) end
 

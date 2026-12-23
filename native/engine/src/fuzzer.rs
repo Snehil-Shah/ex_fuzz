@@ -32,7 +32,7 @@ pub enum Outcome {
     Ok,
     /// A crash. Maps to [`ExitKind::Crash`](libafl::executors::ExitKind::Crash).
     Crash,
-    /// The run timed out. Maps to [`ExitKind::Timeout`](libafl::executors::ExitKind::Timeout).
+    /// The execution timed out. Maps to [`ExitKind::Timeout`](libafl::executors::ExitKind::Timeout).
     Timeout,
 }
 
@@ -137,10 +137,10 @@ impl Engine {
             return Err(Error::Protocol("the pending inputs must be reported first"));
         }
         coverage::reset();
-        // HACK: The last counter marks that a run reached the target, as the counter at the start of a
-        // C harness does, since C harnesses are instrumented with the code they fuzz. Our fuzz test body
-        // isn't, so a run that calls no instrumented code would otherwise cover nothing. LibAFL's power
-        // schedule weighs entries by how much they cover, and rejects an entry that covers nothing.
+        // HACK: The last counter marks that an execution reached the target, as the counter at the start of
+        // a C harness does, since C harnesses are instrumented with the code they fuzz. Our fuzz test body
+        // isn't, so an execution that calls no instrumented code would otherwise cover nothing. LibAFL's
+        // power schedule weighs entries by how much they cover, and rejects an entry that covers nothing.
         coverage::hit(coverage::len() - 1);
         self.inner.next()
     }
@@ -163,7 +163,7 @@ impl Engine {
 
 /// Driver contract.
 pub(crate) trait Driver: Send {
-    /// Score the pending inputs' run.
+    /// Score the pending inputs' execution.
     fn report(&mut self, outcome: Outcome) -> Result<Verdict, Error>;
     /// Hand out the next inputs. They stay pending until reported.
     fn next(&mut self) -> Result<Vec<Vec<u8>>, Error>;
@@ -369,7 +369,7 @@ mod tests {
         assert_eq!(
             *seen.lock().unwrap(),
             vec![1],
-            "the driver read the run's hits"
+            "the driver read the execution's hits"
         );
     }
 

@@ -1,7 +1,7 @@
 //! The comparison log.
 //!
 //! Instrumented code logs each comparison with its site's id and both operands,
-//! recorded only during the engine's trace runs, between [`enable`] and [`take`].
+//! recorded only during the engine's trace executions, between [`enable`] and [`take`].
 
 use std::sync::{
     Mutex, MutexGuard, PoisonError,
@@ -34,7 +34,7 @@ pub(crate) struct Site {
     pub(crate) values: Vec<Operands>,
 }
 
-/// Whether a trace run is recording.
+/// Whether a trace execution is recording.
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
 /// Every site's log.
@@ -46,7 +46,7 @@ pub(crate) fn init(len: usize) {
     *sites() = vec![Site::default(); len];
 }
 
-/// Whether a trace run is recording.
+/// Whether a trace execution is recording.
 pub(crate) fn enabled() -> bool {
     ENABLED.load(Relaxed)
 }
@@ -57,7 +57,7 @@ pub(crate) fn enable() {
     ENABLED.store(true, Relaxed);
 }
 
-/// Record a comparison at `site`, if a trace run is recording.
+/// Record a comparison at `site`, if a trace execution is recording.
 pub(crate) fn log(site: usize, operands: Operands) {
     if !enabled() {
         return;

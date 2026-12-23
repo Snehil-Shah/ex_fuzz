@@ -78,7 +78,7 @@ defmodule ExFuzz.Engine do
   @doc """
   Hands out the next inputs to run. They stay pending until `report/2`.
 
-  The coverage map is reset just before this returns, so run the input right away.
+  The coverage map is reset just before this returns, so run them right away.
   """
   @spec next(engine()) :: [binary()]
   def next(_engine), do: :erlang.nif_error(:nif_not_loaded)

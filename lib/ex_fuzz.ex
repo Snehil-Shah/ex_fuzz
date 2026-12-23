@@ -18,7 +18,7 @@ defmodule ExFuzz do
   using the seed corpus as an ever-growing regression suite.
   Run only them with `mix test --only fuzz`.
 
-  To start fuzzing a target, point `mix fuzz` at the test by line or name:
+  To start fuzzing a target, point `mix fuzz` at the test by its line or name:
 
       $ mix fuzz test/jason_test.exs:6
       $ mix fuzz test/jason_test.exs:"fuzz Jason never crashes"
@@ -37,7 +37,7 @@ defmodule ExFuzz do
   @fuzz_arities for arity <- 3..(@max_inputs + 4), do: {:fuzz, arity}
 
   defmodule Error do
-    @moduledoc "Raised when an input crashes or times out in a fuzz test."
+    @moduledoc "Raised when an execution crashes or times out in a fuzz test."
     defexception [:message]
   end
 
@@ -69,7 +69,7 @@ defmodule ExFuzz do
 
     * `:capture_log` - captures the test's logs, printed only if it fails.
     * `:skip` - skips the test with the given reason.
-    * `:timeout` - sets the timeout per input, in milliseconds (defaults to `60_000`).
+    * `:timeout` - sets the timeout per execution, in milliseconds (defaults to `60_000`).
     * `:tmp_dir` - creates a temporary directory for the test and puts its path in the test context.
 
   Fuzz tests are tagged with `:fuzz` and take custom tags like any ExUnit test for filtering.
@@ -141,14 +141,14 @@ defmodule ExFuzz do
         )
       end
 
-    # Binds the user's pattern and the whole context, which carries `:input_timeout`.
+    # Binds the user's pattern and the whole context, which carries `:execution_timeout`.
     head = Macro.escape(quote(do: unquote(context) = unquote(full_context)))
     body = Macro.escape(body, unquote: true)
 
     quote bind_quoted: [message: message, head: head, body: body] do
       %{module: mod, file: file, line: line} = __ENV__
-      # ExUnit's timeout applies to each input.
-      tags = [:fuzz, timeout: :infinity, input_timeout: ExFuzz.__tag_timeout__(mod)]
+      # ExUnit's timeout applies to each execution.
+      tags = [:fuzz, timeout: :infinity, execution_timeout: ExFuzz.__tag_timeout__(mod)]
       name = ExUnit.Case.register_test(mod, file, line, :fuzz, message, tags)
       def unquote(name)(unquote(head)), do: unquote(body)
     end
@@ -199,7 +199,7 @@ defmodule ExFuzz do
 
   @doc false
   def __run__(generators, clauses, seeds, context, fun) do
-    timeout = input_timeout(context[:input_timeout])
+    timeout = execution_timeout(context[:execution_timeout])
     generators!(generators, clauses)
     seeds = seeds!(seeds, generators, clauses)
     saved = saved!(Corpus.load(context.module, context.test), generators, clauses)
@@ -337,7 +337,7 @@ defmodule ExFuzz do
   end
 
   # ExUnit timeout precedence: --trace disables it, then the tag, then the config.
-  defp input_timeout(tag_timeout) do
+  defp execution_timeout(tag_timeout) do
     config = ExUnit.configuration()
 
     cond do
@@ -348,21 +348,21 @@ defmodule ExFuzz do
   end
 
   @spec fail(Executor.outcome(), timeout(), String.t()) :: no_return()
-  defp fail({:crash, :error, %ExUnit.AssertionError{} = error, stacktrace}, _timeout, input) do
-    reraise %{error | message: error.message <> "\n" <> input}, stacktrace
+  defp fail({:crash, :error, %ExUnit.AssertionError{} = error, stacktrace}, _timeout, label) do
+    reraise %{error | message: error.message <> "\n" <> label}, stacktrace
   end
 
-  defp fail({:crash, kind, reason, stacktrace}, _timeout, input) do
+  defp fail({:crash, kind, reason, stacktrace}, _timeout, label) do
     {reason, stacktrace} = Exception.blame(kind, reason, stacktrace)
-    raise_error(got(kind, reason), stacktrace, input)
+    raise_error(got(kind, reason), stacktrace, label)
   end
 
-  defp fail({:timeout, stacktrace}, timeout, input) do
-    raise_error("timed out after #{timeout} ms", stacktrace, input)
+  defp fail({:timeout, stacktrace}, timeout, label) do
+    raise_error("timed out after #{timeout} ms", stacktrace, label)
   end
 
-  defp raise_error(message, stacktrace, input) do
-    reraise Error, [message: message <> "\n" <> input], stacktrace
+  defp raise_error(message, stacktrace, label) do
+    reraise Error, [message: message <> "\n" <> label], stacktrace
   end
 
   defp got(:error, exception),

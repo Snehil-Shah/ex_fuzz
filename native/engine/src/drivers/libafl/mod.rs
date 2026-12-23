@@ -1,6 +1,6 @@
 //! The LibAFL driver.
 //!
-//! LibAFL hands out one run's inputs at a time and the caller runs them,
+//! LibAFL hands out one execution's inputs at a time and the caller runs them,
 //! and each round follows AFL++'s stages on one corpus entry.
 //!
 //! Ref: <https://github.com/AFLplusplus/AFLplusplus/blob/stable/docs/afl-fuzz_approach.md>
@@ -61,7 +61,7 @@ impl From<libafl::Error> for Error {
     }
 }
 
-/// A trace run's comparison log, read by LibAFL as a [`CmpMap`].
+/// A trace execution's comparison log, read by LibAFL as a [`CmpMap`].
 #[derive(Debug)]
 struct CmpLog(Vec<cmplog::Site>);
 
@@ -140,7 +140,7 @@ enum Round {
     Idle,
     /// This entry is being calibrated.
     Calibrate(CorpusId),
-    /// This entry is due for its trace run.
+    /// This entry is due for its trace execution.
     Trace(CorpusId),
     /// The I2S stage is mutating this entry.
     I2s(CorpusId),
@@ -151,7 +151,7 @@ enum Round {
 /// The coverage map's name, which its feedback's metadata is stored under.
 const MAP_NAME: &str = "coverage";
 
-/// A run's inputs, keyed by position.
+/// An execution's inputs, keyed by position.
 type Inputs = MultipartInput<BytesInput, usize>;
 
 /// `inputs` as [`Inputs`].
@@ -239,7 +239,7 @@ where
         + HasRand,
     OT: ObserversTuple<Inputs, S>,
 {
-    /// Hand the finished run to LibAFL and work out what it did with the inputs.
+    /// Hand the finished execution to LibAFL and work out what it did with the inputs.
     fn report(&mut self, outcome: Outcome) -> Result<Verdict, Error> {
         let inputs = self
             .pending
@@ -251,11 +251,11 @@ where
         let solutions_before = self.state.solutions().count();
         let exit_kind = outcome.into();
 
-        // Bucket the hit counts via the observers' post-run hook.
+        // Bucket the hit counts via the observers' post-execution hook.
         self.observers
             .post_exec_all(&mut self.state, &inputs, &exit_kind)?;
 
-        // Trace and calibration runs are only judged when they fail.
+        // Trace and calibration executions are only judged when they fail.
         match self.round {
             Round::Trace(id) => {
                 // Log the comparisons for I2S, as `StdCmpObserver::post_exec` does.
@@ -335,7 +335,8 @@ where
         + HasNamedMetadata
         + HasRand,
 {
-    /// Add a run's inputs to the corpus if they reached new coverage, or to the solutions if they failed.
+    /// Add an execution's inputs to the corpus if they reached new coverage,
+    /// or to the solutions if they failed.
     fn evaluate(
         &mut self,
         inputs: &Inputs,
@@ -356,7 +357,7 @@ where
         Ok(added)
     }
 
-    /// Judge a failed run against the objective.
+    /// Judge a failed execution against the objective.
     fn judge_failure(&mut self, inputs: &Inputs, exit_kind: ExitKind) -> Result<Verdict, Error> {
         if exit_kind == ExitKind::Ok {
             return Ok(Verdict::None);
@@ -417,7 +418,7 @@ where
         }
     }
 
-    /// Record a calibration run of entry `id`, and move on after the last.
+    /// Record a calibration execution of entry `id`, and move on after the last.
     fn calibrate(&mut self, id: CorpusId, exit_kind: ExitKind) -> Result<(), Error> {
         let map: Vec<u8> = self.map.iter().map(|count| count.load(Relaxed)).collect();
         if !self.calibration.report(&mut self.state, &map, exit_kind) {
@@ -431,7 +432,7 @@ where
         self.start_trace(id)
     }
 
-    /// Start the trace run on corpus entry `id`, or havoc when there are no comparisons to trace.
+    /// Start the trace execution on corpus entry `id`, or havoc when there are no comparisons to trace.
     fn start_trace(&mut self, id: CorpusId) -> Result<(), Error> {
         if self.cmp_sites == 0 {
             return self.start_power(id);
@@ -480,10 +481,10 @@ pub(crate) fn build(
         )
     };
     // Bucket the counts, so a loop running one more time isn't new coverage,
-    // and track which entries each run's inputs cover, for the scheduler's minimizer.
+    // and track which entries each execution's inputs cover, for the scheduler's minimizer.
     let observer = HitcountsMapObserver::new(map).track_indices();
     let mut feedback = MaxMapFeedback::new(&observer);
-    // A run is a bug if it crashed or timed out.
+    // An execution is a bug if it crashed or timed out.
     let mut objective = feedback_or_fast!(CrashFeedback::new(), TimeoutFeedback::new());
     let rng = StdRand::with_seed(config.rng_seed.unwrap_or_else(current_nanos));
     let mut state = StdState::new(
@@ -538,8 +539,8 @@ mod tests {
     use crate::coverage;
     use crate::test::support::lock_map;
 
-    /// Runs of a fresh entry's calibration, as `calibration.rs` sets them.
-    const CALIBRATION_RUNS: usize = 4;
+    /// Executions of a fresh entry's calibration, as `calibration.rs` sets them.
+    const CALIBRATION_EXECS: usize = 4;
 
     fn config() -> Config {
         Config {
@@ -691,38 +692,38 @@ mod tests {
 
     /// Run the only seed and its calibration, so the next inputs are past calibration.
     fn run_the_seed(driver: &mut Box<dyn Driver>) {
-        for _ in 0..=CALIBRATION_RUNS {
+        for _ in 0..=CALIBRATION_EXECS {
             run(driver, Outcome::Ok);
         }
     }
 
     /// The number of times the only seed, `seed`, is calibrated.
-    fn calibration_runs(driver: &mut Box<dyn Driver>, seed: &[u8]) -> usize {
+    fn calibration_execs(driver: &mut Box<dyn Driver>, seed: &[u8]) -> usize {
         run_reaching(driver, &[0]);
-        let mut runs = 0;
+        let mut execs = 0;
         loop {
             let inputs = next(driver);
             if inputs != [seed] {
-                return runs;
+                return execs;
             }
             coverage::hit(0);
             assert_eq!(driver.report(Outcome::Ok).unwrap(), Verdict::None);
-            runs += 1;
+            execs += 1;
         }
     }
 
     #[test]
-    fn an_entry_is_first_calibrated_by_runs_of_it() {
+    fn an_entry_is_first_calibrated_by_executions_of_it() {
         let _lock = lock_map();
         let mut driver = seeded(&[b"a seed long enough for havoc to change it"]);
         assert_eq!(
-            calibration_runs(&mut driver, b"a seed long enough for havoc to change it"),
-            CALIBRATION_RUNS
+            calibration_execs(&mut driver, b"a seed long enough for havoc to change it"),
+            CALIBRATION_EXECS
         );
     }
 
     #[test]
-    fn failing_calibration_runs_are_solutions() {
+    fn failing_calibration_executions_are_solutions() {
         let _lock = lock_map();
         let mut driver = seeded(&[b"AAAA"]);
         run(&mut driver, Outcome::Ok);
@@ -759,8 +760,8 @@ mod tests {
             .map(|_| run(&mut driver, Outcome::Ok).0 == [seed])
             .collect();
         let calibrations = unchanged
-            .windows(CALIBRATION_RUNS)
-            .filter(|runs| runs.iter().all(|&unchanged| unchanged))
+            .windows(CALIBRATION_EXECS)
+            .filter(|execs| execs.iter().all(|&unchanged| unchanged))
             .count();
         assert_eq!(calibrations, 1);
     }
@@ -789,8 +790,8 @@ mod tests {
     fn hits_are_bucketed() {
         let _lock = lock_map();
         let mut driver = seeded(&[b"AAAA"]);
-        // The seed and its calibration runs.
-        for _ in 0..=CALIBRATION_RUNS {
+        // The seed and its calibration executions.
+        for _ in 0..=CALIBRATION_EXECS {
             run_hitting(&mut driver, 5);
         }
         assert_eq!(

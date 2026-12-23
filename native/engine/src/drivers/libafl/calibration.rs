@@ -16,24 +16,25 @@ use libafl::{
 use super::MAP_NAME;
 use crate::fuzzer::Error;
 
-/// Calibration runs of an entry at first, and at most (LibAFL's `CAL_STAGE_START` and `CAL_STAGE_MAX`).
-const CALIBRATION_RUNS: usize = 4;
-const MAX_CALIBRATION_RUNS: usize = 8;
+/// Calibration executions of an entry at first, and at most
+/// (LibAFL's `CAL_STAGE_START` and `CAL_STAGE_MAX`).
+const CALIBRATION_EXECS: usize = 4;
+const MAX_CALIBRATION_EXECS: usize = 8;
 
 /// An entry's calibration so far.
 #[derive(Debug, Default)]
 pub(super) struct CalibrationStage {
-    /// Runs to do. Grows by 2 per run, up to [`MAX_CALIBRATION_RUNS`].
-    runs: usize,
-    /// Runs reported.
+    /// Executions to do. Grows by 2 per execution, up to [`MAX_CALIBRATION_EXECS`].
+    execs: usize,
+    /// Executions reported.
     done: usize,
-    /// When the pending run was handed out.
+    /// When the pending execution was handed out.
     started: Option<Instant>,
-    /// Time from hand-out to report, summed over the runs.
+    /// Time from hand-out to report, summed over the executions.
     total: Duration,
-    /// The first run's coverage map.
+    /// The first execution's coverage map.
     first: Vec<u8>,
-    /// Whether a later run's coverage differed from the first's.
+    /// Whether a later execution's coverage differed from the first's.
     unstable: bool,
 }
 
@@ -41,17 +42,17 @@ impl CalibrationStage {
     /// Start calibrating an entry.
     pub(super) fn start(&mut self) {
         *self = Self {
-            runs: CALIBRATION_RUNS,
+            execs: CALIBRATION_EXECS,
             ..Self::default()
         };
     }
 
-    /// Time the run being handed out.
+    /// Time the execution being handed out.
     pub(super) fn handed_out(&mut self) {
         self.started = Some(Instant::now());
     }
 
-    /// Record a run that ended with coverage `map`. Returns whether it was the last.
+    /// Record an execution that ended with coverage `map`. Returns whether it was the last.
     pub(super) fn report<S>(&mut self, state: &mut S, map: &[u8], exit_kind: ExitKind) -> bool
     where
         S: HasNamedMetadata,
@@ -63,7 +64,7 @@ impl CalibrationStage {
         if self.done == 0 {
             self.first = map.to_vec();
         } else if exit_kind != ExitKind::Timeout {
-            // Coverage that varies between runs of the same input is never new coverage again.
+            // Coverage that varies between executions of the same inputs is never new coverage again.
             let history = state
                 .named_metadata_map_mut()
                 .get_mut::<MapFeedbackMetadata<u8>>(MAP_NAME)
@@ -82,16 +83,16 @@ impl CalibrationStage {
                     self.unstable = true;
                 }
             }
-            if self.unstable && self.runs < MAX_CALIBRATION_RUNS {
-                self.runs += 2;
+            if self.unstable && self.execs < MAX_CALIBRATION_EXECS {
+                self.execs += 2;
             }
         }
 
         self.done += 1;
-        self.done == self.runs
+        self.done == self.execs
     }
 
-    /// Record entry `id`'s run time and coverage `map` for the power schedule.
+    /// Record entry `id`'s execution time and coverage `map` for the power schedule.
     pub(super) fn finish<I, S>(&self, state: &mut S, id: CorpusId, map: &[u8]) -> Result<(), Error>
     where
         S: HasCorpus<I> + HasMetadata,
@@ -106,19 +107,19 @@ impl CalibrationStage {
             )
             .into());
         }
-        let Self { runs, total, .. } = *self;
+        let Self { execs, total, .. } = *self;
 
         let scheduler = state.metadata_mut::<SchedulerMetadata>()?;
         let handicap = scheduler.queue_cycles();
         scheduler.set_exec_time(scheduler.exec_time() + total);
-        scheduler.set_cycles(scheduler.cycles() + runs as u64);
+        scheduler.set_cycles(scheduler.cycles() + execs as u64);
         scheduler.set_bitmap_size(scheduler.bitmap_size() + bitmap_size);
         scheduler.set_bitmap_size_log(scheduler.bitmap_size_log() + (bitmap_size as f64).log2());
         scheduler.set_bitmap_entries(scheduler.bitmap_entries() + 1);
 
         let corpus = state.corpus();
         let mut testcase = corpus.get(id)?.borrow_mut();
-        testcase.set_exec_time(total / runs as u32);
+        testcase.set_exec_time(total / execs as u32);
         if !testcase.has_metadata::<SchedulerTestcaseMetadata>() {
             let depth = match testcase.parent_id() {
                 Some(parent) => corpus
@@ -131,7 +132,7 @@ impl CalibrationStage {
             testcase.add_metadata(SchedulerTestcaseMetadata::new(depth));
         }
         let metadata = testcase.metadata_mut::<SchedulerTestcaseMetadata>()?;
-        metadata.set_cycle_and_time((total, runs));
+        metadata.set_cycle_and_time((total, execs));
         metadata.set_bitmap_size(bitmap_size);
         metadata.set_handicap(handicap);
         Ok(())
@@ -171,8 +172,8 @@ mod tests {
         (state, id)
     }
 
-    /// Runs reported, of runs ending with `maps` in turn, until the stage says the last was.
-    fn runs(state: &mut State, maps: &[&[u8]], exit_kind: ExitKind) -> usize {
+    /// Executions reported, of executions ending with `maps` in turn, until the stage says the last was.
+    fn execs(state: &mut State, maps: &[&[u8]], exit_kind: ExitKind) -> usize {
         let mut stage = CalibrationStage::default();
         stage.start();
         (1..)
@@ -181,17 +182,20 @@ mod tests {
     }
 
     #[test]
-    fn stable_coverage_takes_the_first_runs() {
+    fn stable_coverage_takes_the_first_executions() {
         let (mut state, _id) = state();
-        assert_eq!(runs(&mut state, &[&[1, 0]], ExitKind::Ok), CALIBRATION_RUNS);
+        assert_eq!(
+            execs(&mut state, &[&[1, 0]], ExitKind::Ok),
+            CALIBRATION_EXECS
+        );
     }
 
     #[test]
-    fn varying_coverage_takes_the_most_runs_and_is_never_new_again() {
+    fn varying_coverage_takes_the_most_executions_and_is_never_new_again() {
         let (mut state, _id) = state();
         assert_eq!(
-            runs(&mut state, &[&[1, 0], &[1, 1]], ExitKind::Ok),
-            MAX_CALIBRATION_RUNS
+            execs(&mut state, &[&[1, 0], &[1, 1]], ExitKind::Ok),
+            MAX_CALIBRATION_EXECS
         );
         let history = state
             .named_metadata_map()
@@ -202,11 +206,11 @@ mod tests {
     }
 
     #[test]
-    fn timed_out_runs_are_not_compared() {
+    fn timed_out_executions_are_not_compared() {
         let (mut state, _id) = state();
         assert_eq!(
-            runs(&mut state, &[&[1, 0], &[1, 1]], ExitKind::Timeout),
-            CALIBRATION_RUNS
+            execs(&mut state, &[&[1, 0], &[1, 1]], ExitKind::Timeout),
+            CALIBRATION_EXECS
         );
     }
 
@@ -220,14 +224,14 @@ mod tests {
         stage.finish(&mut state, id, &[1, 1]).unwrap();
 
         let scheduler = state.metadata::<SchedulerMetadata>().unwrap();
-        assert_eq!(scheduler.cycles(), CALIBRATION_RUNS as u64);
+        assert_eq!(scheduler.cycles(), CALIBRATION_EXECS as u64);
         assert_eq!(scheduler.bitmap_size(), 2);
         assert_eq!(scheduler.bitmap_entries(), 1);
         let testcase = state.corpus().get(id).unwrap().borrow();
         assert!(testcase.exec_time().is_some());
         let metadata = testcase.metadata::<SchedulerTestcaseMetadata>().unwrap();
         assert_eq!(metadata.bitmap_size(), 2);
-        assert_eq!(metadata.cycle_and_time().1, CALIBRATION_RUNS);
+        assert_eq!(metadata.cycle_and_time().1, CALIBRATION_EXECS);
     }
 
     #[test]

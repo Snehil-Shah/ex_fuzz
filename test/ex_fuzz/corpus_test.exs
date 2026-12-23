@@ -14,7 +14,7 @@ defmodule ExFuzz.CorpusTest do
 
   defp name(test), do: test |> Atom.to_string() |> String.replace(~r/[^A-Za-z0-9]+/, "_")
 
-  test "saves an input to the corpus", %{test: test} do
+  test "saves inputs to the corpus", %{test: test} do
     path = Corpus.save(__MODULE__, test, ["input"])
 
     assert Path.dirname(path) ==
@@ -29,7 +29,7 @@ defmodule ExFuzz.CorpusTest do
     assert path |> Path.dirname() |> Path.basename() == "in_a_describe_parses_JSON"
   end
 
-  test "names an input by its content, so saving it twice keeps one file", %{test: test} do
+  test "names a file by its content, so saving it twice keeps one file", %{test: test} do
     path = Corpus.save(__MODULE__, test, ["input"])
     assert Corpus.save(__MODULE__, test, ["input"]) == path
     assert Path.basename(path) == "c1c994cd36f0dbfb"

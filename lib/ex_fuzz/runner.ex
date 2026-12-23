@@ -71,13 +71,13 @@ defmodule ExFuzz.Runner do
       {:timeout, ^refresh, :refresh} ->
         send(state.report_to, {:ex_fuzz, :stats, stats(state)})
         timer = :erlang.start_timer(state.refresh_interval, self(), :refresh)
-        run_input(flush(%{state | refresh_timer: timer}))
+        execute(flush(%{state | refresh_timer: timer}))
     after
-      0 -> run_input(state)
+      0 -> execute(state)
     end
   end
 
-  defp run_input(state) do
+  defp execute(state) do
     inputs = Engine.next(state.engine)
     outcome = Executor.run(state.target, inputs, state.executor_opts)
     state = %{state | execs: state.execs + 1}

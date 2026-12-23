@@ -150,7 +150,7 @@ fn finds_bug_behind_a_logged_integer_comparison() {
 fn new_coverage_is_reported_as_corpus_verdict() {
     let _lock = lock_map();
     let mut engine = Engine::new(config()).unwrap();
-    // The seed and its 4 calibration runs first.
+    // The seed and its 4 calibration executions first.
     for _ in 0..=4 {
         engine.next().unwrap();
         engine.report(Outcome::Ok).unwrap();

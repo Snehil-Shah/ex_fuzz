@@ -83,7 +83,7 @@ impl<M> MutationalStage<M> {
         Ok(None)
     }
 
-    /// Tell the mutator what the run of the last mutation added to the corpus.
+    /// Tell the mutator what the execution of the last mutation added to the corpus.
     pub(super) fn post_exec<I, S>(
         &mut self,
         state: &mut S,

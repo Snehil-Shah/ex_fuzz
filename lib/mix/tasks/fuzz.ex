@@ -7,20 +7,20 @@ defmodule Mix.Tasks.Fuzz do
       $ mix fuzz test/jason_test.exs:6
       $ mix fuzz test/jason_test.exs:"fuzz Jason never crashes"
 
-  Failing inputs are saved as seed corpus to `test/fixtures/fuzz/` and replayed by `mix test` from then on.
-  You can configure this with `:corpus_dir` under the `:ex_fuzz` key of your project config.
+  Failing inputs are saved as [seed corpus](corpus.md#saved-inputs) to `test/fixtures/fuzz/` and replayed by `mix test` from then on.
+  To save them elsewhere, see [Configuration](configuration.md).
 
   ## Options
 
     * `--max-time` - how long to fuzz, in milliseconds.
-    * `--max-runs` - how many inputs to run.
-    * `--timeout` - sets the timeout per input, in milliseconds.
-    * `--trace` - fuzzes with detailed reporting, ignoring input timeouts.
+    * `--max-runs` - how many executions to run.
+    * `--timeout` - sets the timeout per execution, in milliseconds.
+    * `--trace` - fuzzes with detailed reporting, ignoring timeouts.
     * `--color` - enables color in the output.
     * `--no-color` - disables color in the output.
-    * `--exit-status` - uses an alternate exit status when an input fails the test (default is 2).
+    * `--exit-status` - uses an alternate exit status when the test fails (default is 2).
 
-  Without `--max-time` or `--max-runs`, fuzzing runs until an input fails the test.
+  Without `--max-time` or `--max-runs`, the run continues until the test fails.
   """
 
   use Mix.Task

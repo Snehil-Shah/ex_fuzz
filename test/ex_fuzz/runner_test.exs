@@ -5,7 +5,7 @@ defmodule ExFuzz.RunnerTest do
 
   alias ExFuzz.Runner
 
-  test "stops at the first crash and reports the input that caused it" do
+  test "stops at the first crash and reports the inputs that caused it" do
     # Crashes on about half the inputs, so reporting the wrong input shows.
     target = fn
       [<<byte, _::binary>>] when rem(byte, 2) == 1 -> raise "odd"

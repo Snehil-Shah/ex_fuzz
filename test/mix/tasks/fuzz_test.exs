@@ -46,7 +46,7 @@ defmodule Mix.Tasks.FuzzTest do
     assert_received {:mix_shell, :info, ["fuzz: elapsed: 0s, execs: " <> _]}
   end
 
-  test "a failing input fails the test in ExUnit's report" do
+  test "failing inputs fail the test in ExUnit's report" do
     {exit, output} =
       with_node_io(fn ->
         catch_exit(Fuzz.run(["#{@fixture}:fuzz finds the planted bug", "--max-time", "10000"]))
@@ -56,7 +56,7 @@ defmodule Mix.Tasks.FuzzTest do
     assert output =~ ~r/got RuntimeError \(magic\)\n\s+input: /
   end
 
-  test "a failing input is saved, and the rerun command fails on it every time" do
+  test "failing inputs are saved, and the rerun command fails on them every time" do
     {_exit, output} =
       with_node_io(fn ->
         catch_exit(Fuzz.run(["#{@fixture}:fuzz finds the planted bug", "--max-time", "10000"]))
@@ -81,7 +81,7 @@ defmodule Mix.Tasks.FuzzTest do
     assert_raise Mix.Error, ~r/Expected a fuzz test/, fn -> Fuzz.run(["test/a.exs"]) end
   end
 
-  test "passes --timeout to the worker node, and exits like mix test on a failing input" do
+  test "passes --timeout to the worker node, and exits like mix test when the test fails" do
     with_node_io(fn ->
       assert catch_exit(Fuzz.run(["#{@fixture}:fuzz is slow", "--timeout", "50"])) ==
                {:shutdown, 2}
