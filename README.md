@@ -24,11 +24,11 @@ end
 
 ExFuzz is well-integrated with ExUnit, so your fuzz tests can run alongside your regular tests and use the seed corpus as an ever-growing regression suite.
 
-ExFuzz uses a state-of-the-art [LibAFL](https://github.com/AFLplusplus/LibAFL) configuration as its underlying fuzzing engine.
+ExFuzz uses a state-of-the-art [LibAFL](https://github.com/AFLplusplus/LibAFL) configuration as its underlying fuzzing engine. See [Trophies](https://hexdocs.pm/ex_fuzz/trophies.html) to learn what it's capable of.
 
 ## What is fuzz testing?
 
-Fuzzing is an effective testing technique that runs your code on carefully generated inputs, mutating each one based on how your code reacts to it (the code it reaches and how often, the values it compares against, how long it runs) into more interesting inputs that explore further, with the eventual goal of crashing or failing your code to find edge cases that hand-written tests miss.
+Fuzzing is an effective testing technique that runs your code on carefully generated inputs, mutating each one based on how your code reacts to it (the code it reaches and how often, the values it compares against, how long it runs) into more interesting inputs that explore further, with the eventual goal of crashing or failing your code to find edge cases that hand-written tests and property generators miss.
 
 [How is it different from property-based testing?](https://hexdocs.pm/ex_fuzz/property-based-testing.html)
 
@@ -87,4 +87,3 @@ See the [full documentation](https://hexdocs.pm/ex_fuzz) for API reference, guid
 * [Issues](https://github.com/Snehil-Shah/ex_fuzz/issues)
 * [Contributing](https://github.com/Snehil-Shah/ex_fuzz/blob/main/CONTRIBUTING.md)
 * [LICENSE](https://github.com/Snehil-Shah/ex_fuzz/blob/main/LICENSE)
-* [The Fuzzing Book](https://www.fuzzingbook.org/)

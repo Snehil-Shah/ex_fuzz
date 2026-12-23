@@ -58,7 +58,8 @@ defmodule ExFuzz.MixProject do
         "guides/overview.md",
         "guides/corpus.md",
         "guides/configuration.md",
-        "guides/property-based-testing.md": [title: "vs Property testing?"]
+        {"guides/property-based-testing.md", title: "vs Property testing?"},
+        "guides/trophies.md"
       ]
     ]
   end
