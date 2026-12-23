@@ -6,6 +6,8 @@ defmodule ExFuzz.Scope do
   # The calls compiled from `.exs` files.
   @trace __MODULE__
 
+  @type option :: {:include, [module()]} | {:exclude, [module()]}
+
   @doc """
   The instrumentation scope of the fuzz test `test` of `module`.
 
@@ -13,7 +15,7 @@ defmodule ExFuzz.Scope do
     * `:include` - additional modules to include for instrumentation.
     * `:exclude` - modules to exclude from instrumentation.
   """
-  @spec modules(module(), atom(), include: [module()], exclude: [module()]) :: [module()]
+  @spec modules(module(), atom(), [option()]) :: [module()]
   def modules(module, test, opts) do
     project = Mix.Project.config()[:app]
     apps = MapSet.new([project | Mix.Project.deps_apps()])
