@@ -38,7 +38,7 @@ Each test has its own directory, named after its module and test name. Each file
 
 > #### Commit your corpus {: .tip}
 >
-> Commit your corpus directory with your tests. The inputs saved there keep failing `mix test` until the bug is fixed and keep growing your regression suite.
+> Commit your corpus directory with your tests. The inputs saved there fail `mix test` until the bug is fixed, then stay on as regression tests.
 
 ## Cache
 

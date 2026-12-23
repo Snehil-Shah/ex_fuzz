@@ -1,6 +1,6 @@
 # Getting started
 
-This guide walks you through some of the good practices for setting up fuzz testing in your Elixir projects.
+This guide walks you through good practices for setting up fuzz testing in your Elixir projects.
 
 ## Writing a good target
 

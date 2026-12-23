@@ -31,3 +31,5 @@ A property test starts fresh on every run, by design: each run is a new random s
 ## What do you need?
 
 **Both**. Property tests check invariants on every run, across your whole codebase. Fuzz tests go deep on code that takes untrusted or structured input, such as parsers, decoders, protocols and templates, where bugs hide behind specific values, to be run in longer fuzzing sessions.
+
+*If you're curious about the efficacy of these fuzzing techniques, see [Trophies](trophies.md).*
