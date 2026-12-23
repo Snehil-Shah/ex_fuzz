@@ -16,7 +16,7 @@ defmodule ExFuzz.Scope do
   @spec modules(module(), atom(), include: [module()], exclude: [module()]) :: [module()]
   def modules(module, test, opts) do
     project = Mix.Project.config()[:app]
-    apps = MapSet.delete(MapSet.new([project | Mix.Project.deps_apps()]), :ex_fuzz)
+    apps = MapSet.new([project | Mix.Project.deps_apps()])
     project_modules = Application.spec(project, :modules) || []
     included = Keyword.get(opts, :include, [])
     excluded = MapSet.new(Keyword.get(opts, :exclude, []) ++ Application.spec(:ex_fuzz, :modules))
@@ -28,10 +28,8 @@ defmodule ExFuzz.Scope do
           uniq: true,
           do: module
 
-    # NOTE: Seen from the start, so `follow/3` never takes excluded modules or walks past them.
     start
-    |> follow(MapSet.union(MapSet.new(start), excluded), apps)
-    |> MapSet.difference(excluded)
+    |> follow(MapSet.new(start), apps, excluded)
     |> MapSet.to_list()
   end
 
@@ -103,19 +101,20 @@ defmodule ExFuzz.Scope do
       else: @trace |> :ets.match({caller, callee}) |> List.flatten() |> Enum.uniq()
   end
 
-  # `modules`, and every module they call, recursively, that belongs to one of `apps`.
-  defp follow([], seen, _apps), do: seen
+  # `modules` and every module of `apps` they call recursively, skipping `ignore`.
+  defp follow([], seen, _apps, _ignore), do: seen
 
-  defp follow(modules, seen, apps) do
+  defp follow(modules, seen, apps, ignore) do
     next =
       for module <- modules,
           called <- calls(module),
           not MapSet.member?(seen, called),
+          not MapSet.member?(ignore, called),
           app(called) in apps,
           uniq: true,
           do: called
 
-    follow(next, MapSet.union(seen, MapSet.new(next)), apps)
+    follow(next, MapSet.union(seen, MapSet.new(next)), apps, ignore)
   end
 
   # Direct calls and captures (`&Mod.fun/1`).
