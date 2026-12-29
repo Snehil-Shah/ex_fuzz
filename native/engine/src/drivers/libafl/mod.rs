@@ -211,6 +211,8 @@ struct LibAflDriver<Z, S, EM, OT, HM, IM> {
     map: &'static [AtomicU8],
     /// The current entry's calibration.
     calibration: CalibrationStage,
+    /// Whether calibration times executions by the clock.
+    timed: bool,
     /// Number of comparison sites.
     cmp_sites: usize,
     /// Seeds not yet run. `next` hands out the front one, `report` pops it once done.
@@ -399,7 +401,7 @@ where
                 }
                 Round::Calibrate(id) => {
                     let inputs = self.state.corpus().cloned_input_for_id(id)?;
-                    self.calibration.handed_out();
+                    self.calibration.handed_out(self.timed);
                     return Ok(inputs);
                 }
                 Round::Trace(id) => {
@@ -523,6 +525,7 @@ pub(crate) fn build(
         i2s,
         map: counters,
         calibration: CalibrationStage::default(),
+        timed: config.rng_seed.is_none(),
         cmp_sites: config.cmp_sites,
         seeds,
         pending: None,
@@ -532,6 +535,8 @@ pub(crate) fn build(
 
 #[cfg(test)]
 mod tests {
+    use std::{thread, time::Duration};
+
     use libafl::stages::mutational::DEFAULT_MUTATIONAL_MAX_ITERATIONS;
     use libafl_bolts::ToSlice;
 
@@ -764,6 +769,29 @@ mod tests {
             .filter(|execs| execs.iter().all(|&unchanged| unchanged))
             .count();
         assert_eq!(calibrations, 1);
+    }
+
+    /// The inputs handed out when executions of the seed `slow` take longer than the others.
+    fn inputs_with_slow_seed(slow: &[u8]) -> Vec<Vec<Vec<u8>>> {
+        let mut driver = seeded(&[b"one", b"two"]);
+        run_reaching(&mut driver, &[0]);
+        run_reaching(&mut driver, &[1]);
+        (0..10 * DEFAULT_MUTATIONAL_MAX_ITERATIONS)
+            .map(|_| {
+                let inputs = next(&mut driver);
+                if inputs == [slow] {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                driver.report(Outcome::Ok).unwrap();
+                inputs
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_seeded_run_does_not_depend_on_execution_times() {
+        let _lock = lock_map();
+        assert!(inputs_with_slow_seed(b"one") == inputs_with_slow_seed(b"two"));
     }
 
     #[test]
