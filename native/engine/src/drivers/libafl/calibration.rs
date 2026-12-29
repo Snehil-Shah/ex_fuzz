@@ -21,6 +21,9 @@ use crate::fuzzer::Error;
 const CALIBRATION_EXECS: usize = 4;
 const MAX_CALIBRATION_EXECS: usize = 8;
 
+/// The time an untimed execution counts as, so a seeded run schedules the same way every time.
+const UNTIMED_EXEC: Duration = Duration::from_micros(1);
+
 /// An entry's calibration so far.
 #[derive(Debug, Default)]
 pub(super) struct CalibrationStage {
@@ -47,9 +50,9 @@ impl CalibrationStage {
         };
     }
 
-    /// Time the execution being handed out.
-    pub(super) fn handed_out(&mut self) {
-        self.started = Some(Instant::now());
+    /// Time the execution being handed out, if `timed`.
+    pub(super) fn handed_out(&mut self, timed: bool) {
+        self.started = timed.then(Instant::now);
     }
 
     /// Record an execution that ended with coverage `map`. Returns whether it was the last.
@@ -57,9 +60,10 @@ impl CalibrationStage {
     where
         S: HasNamedMetadata,
     {
-        if let Some(started) = self.started.take() {
-            self.total += started.elapsed();
-        }
+        self.total += self
+            .started
+            .take()
+            .map_or(UNTIMED_EXEC, |started| started.elapsed());
 
         if self.done == 0 {
             self.first = map.to_vec();
